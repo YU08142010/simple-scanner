@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, Dir, Doc } from "./api";
+import { api, Dir, Doc, VersionInfo } from "./api";
 import Camera from "./Camera";
 import { Settings, loadSettings, saveSettings, strength } from "./settings";
 
@@ -511,6 +511,44 @@ function CornerEditor(props: {
 
 function SettingsPanel(props: { value: Settings; onChange: (v: Settings) => void; onClose: () => void }) {
   const { value, onChange, onClose } = props;
+  const [ver, setVer] = useState<VersionInfo | null>(null);
+  const [updating, setUpdating] = useState(false);
+  const [verError, setVerError] = useState("");
+
+  useEffect(() => {
+    api.version().then(setVer).catch(() => {});
+  }, []);
+
+  const recheck = () => api.checkVersion().then(setVer).catch((e) => setVerError(String(e.message ?? e)));
+
+  const startUpdate = async () => {
+    if (!ver?.latest) return;
+    try {
+      setVerError("");
+      await api.update();
+      setUpdating(true);
+      // 再起動を待ち、バージョンが変わったら読み込み直す
+      const started = Date.now();
+      const t = setInterval(async () => {
+        try {
+          const v = await api.version();
+          if (v.current === ver.latest) {
+            clearInterval(t);
+            location.reload();
+          }
+        } catch {
+          // 再起動中は接続できない
+        }
+        if (Date.now() - started > 15 * 60 * 1000) {
+          clearInterval(t);
+          setUpdating(false);
+          setVerError("timeout");
+        }
+      }, 5000);
+    } catch (e) {
+      setVerError(e instanceof Error ? e.message : String(e));
+    }
+  };
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => onChange({ ...value, [k]: v });
   return (
     <div className="modal" onClick={onClose}>
@@ -541,6 +579,19 @@ function SettingsPanel(props: { value: Settings; onChange: (v: Settings) => void
           コントラスト {value.contrast}
           <input type="range" min={0} max={100} value={value.contrast} onChange={(e) => set("contrast", Number(e.target.value))} />
         </label>
+        <div className="version">
+          <span>v{ver?.current ?? ""}</span>
+          <button onClick={recheck} disabled={updating}>
+            確認
+          </button>
+          {ver?.update_available && ver.can_update && (
+            <button className="primary" onClick={startUpdate} disabled={updating}>
+              {updating ? "…" : `v${ver.latest} に更新`}
+            </button>
+          )}
+          {ver?.update_available && !ver.can_update && <span>v{ver.latest}</span>}
+        </div>
+        {verError && <div className="error">{verError}</div>}
       </div>
     </div>
   );

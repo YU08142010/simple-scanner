@@ -44,11 +44,15 @@ simple-scanner/
 
 ## Updating
 
-On the server, run:
+Releases are tagged `v1.0`, `v1.1`, ... on GitHub. The server checks for new releases about every 6 hours; when one exists, Settings shows an update button.
+
+To update from the command line instead, run on the server:
 
 ```
 cd ~/simple-scanner && git pull && docker compose up -d --build
 ```
+
+The in-app update needs `REPO_DIR` (absolute path of this repository) and `UPDATER_TOKEN` (a long random string) in `.env`; see `.env.example`.
 
 ## License
 

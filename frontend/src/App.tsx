@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, Dir, Doc, VersionInfo } from "./api";
 import Camera from "./Camera";
+import Icon from "./Icon";
+import { ask, ConfirmHost } from "./Confirm";
 import DocMenu, { MenuTarget } from "./DocMenu";
 import { t, setLang } from "./i18n";
 import { COLORS, Color, Settings, loadSettings, saveSettings, strength } from "./settings";
@@ -143,7 +145,7 @@ export default function App() {
     await loadDirs();
   };
   const deleteDir = async () => {
-    if (!curDir || !window.confirm(t("delete_dir")(curDir.name))) return;
+    if (!curDir || !(await ask(t("delete_dir")(curDir.name)))) return;
     const ok = await run(async () => (await api.deleteDir(curDir.id), true));
     if (ok) {
       setCur(curDir.parent_id);
@@ -181,8 +183,8 @@ export default function App() {
 
       <main>
         <header>
-          <button className="icon menu-btn" onClick={() => setMenu(!menu)}>
-            ☰
+          <button className="icon menu-btn" onClick={() => setMenu(!menu)} aria-label="menu">
+            <Icon name="menu" />
           </button>
           <input type="search" placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} />
           <button
@@ -190,11 +192,17 @@ export default function App() {
               setShootDir(cur);
               setCamera({ armed: true });
             }}
+            title={t("shoot")}
+            aria-label={t("shoot")}
           >
-            {t("shoot")}
+            <Icon name="camera" />
           </button>
-          <button onClick={() => picker.current?.click()}>{t("add")}</button>
-          <button onClick={() => setShowSettings(true)}>{t("settings")}</button>
+          <button onClick={() => picker.current?.click()} title={t("add")} aria-label={t("add")}>
+            <Icon name="plus" />
+          </button>
+          <button onClick={() => setShowSettings(true)} title={t("settings")} aria-label={t("settings")}>
+            <Icon name="gear" />
+          </button>
           <input ref={picker} type="file" accept="image/*" multiple hidden onChange={(e) => (onFiles(e.target.files), (e.target.value = ""))} />
         </header>
 
@@ -206,12 +214,14 @@ export default function App() {
           )}
           {!searching && (
             <>
-              <button onClick={newDir}>{t("new_folder")}</button>
+              <button onClick={newDir} title={t("new_folder")} aria-label={t("new_folder")}><Icon name="folderplus" /></button>
               {curDir && (
                 <>
-                  <button onClick={renameDir}>{t("rename")}</button>
-                  <select value="" onChange={(e) => e.target.value !== "" && moveDir(e.target.value === "root" ? null : Number(e.target.value))}>
-                    <option value="">{t("move")}</option>
+                  <button onClick={renameDir} title={t("rename")} aria-label={t("rename")}><Icon name="pencil" /></button>
+                  <span className="iconsel" title={t("move")}>
+                  <Icon name="move" />
+                  <select aria-label={t("move")} value="" onChange={(e) => e.target.value !== "" && moveDir(e.target.value === "root" ? null : Number(e.target.value))}>
+                    <option value="">·</option>
                     {curDir.parent_id !== null && <option value="root">/</option>}
                     {flat
                       .filter(({ dir }) => !blocked.has(dir.id) && dir.id !== curDir.parent_id)
@@ -222,9 +232,8 @@ export default function App() {
                         </option>
                       ))}
                   </select>
-                  <button className="danger" onClick={deleteDir}>
-                    {t("del")}
-                  </button>
+                  </span>
+                  <button className="danger" onClick={deleteDir} title={t("del")} aria-label={t("del")}><Icon name="trash" /></button>
                 </>
               )}
             </>
@@ -261,6 +270,8 @@ export default function App() {
         </div>
       </main>
 
+      <ConfirmHost />
+
       {menuDoc && (
         <DocMenu
           target={menuDoc}
@@ -279,7 +290,7 @@ export default function App() {
             a.click();
           }}
           onDelete={() => {
-            if (window.confirm(t("del"))) run(async () => (await api.deleteDoc(menuDoc.doc.id), loadDocs(), loadDirs()));
+            ask(menuDoc.doc.title).then((ok) => { if (ok) run(async () => (await api.deleteDoc(menuDoc.doc.id), loadDocs(), loadDirs())); });
           }}
         />
       )}
@@ -403,7 +414,7 @@ function Detail(props: {
   };
 
   const remove = async () => {
-    if (!confirm && !window.confirm(t("del"))) return;
+    if (!confirm && !(await ask(doc?.title ?? t("del")))) return;
     await api.deleteDoc(id);
     onChanged();
     if (confirm) confirm.onDone();
@@ -419,22 +430,14 @@ function Detail(props: {
         <div className="panel-head">
           {confirm ? (
             <>
-              <button className="primary" onClick={confirm.onDone}>
-                {t("save")}
-              </button>
-              <button className="danger" onClick={remove}>
-                {t("discard")}
-              </button>
+              <button className="primary" onClick={confirm.onDone} title={t("save")} aria-label={t("save")}><Icon name="check" /></button>
+              <button className="danger" onClick={remove} title={t("discard")} aria-label={t("discard")}><Icon name="trash" /></button>
             </>
           ) : (
             <>
-              <button onClick={onClose}>{t("close")}</button>
-              <a className="btn" href={api.fileUrl(id, { download: true, original: showOrig })}>
-                {t("download")}
-              </a>
-              <button className="danger" onClick={remove}>
-                {t("del")}
-              </button>
+              <button onClick={onClose} title={t("close")} aria-label={t("close")}><Icon name="x" /></button>
+              <a className="btn" href={api.fileUrl(id, { download: true, original: showOrig })} title={t("download")} aria-label={t("download")}><Icon name="download" /></a>
+              <button className="danger" onClick={remove} title={t("del")} aria-label={t("del")}><Icon name="trash" /></button>
             </>
           )}
         </div>
@@ -544,18 +547,14 @@ function CornerEditor(props: {
   return (
     <>
       <div className="panel-head">
-        <button disabled={props.busy} onClick={() => props.onApply(pts)}>
-          {props.busy ? "…" : t("apply")}
+        <button disabled={props.busy} title={t("apply")} aria-label={t("apply")} onClick={() => props.onApply(pts)}>
+          <Icon name="check" />
         </button>
-        <button disabled={props.busy} onClick={props.onAuto}>
-          {t("auto")}
-        </button>
+        <button disabled={props.busy} onClick={props.onAuto} title={t("auto")} aria-label={t("auto")}><Icon name="wand" /></button>
         <button disabled={props.busy} onClick={() => setPts(FULL)}>
           {t("whole")}
         </button>
-        <button disabled={props.busy} onClick={props.onCancel}>
-          {t("cancel")}
-        </button>
+        <button disabled={props.busy} onClick={props.onCancel} title={t("cancel")} aria-label={t("cancel")}><Icon name="x" /></button>
       </div>
       <div className="editor" ref={box} onPointerMove={move} onPointerUp={() => (drag.current = null)} onPointerCancel={() => (drag.current = null)}>
         <img className="full" src={props.src} alt="" draggable={false} />
@@ -623,7 +622,7 @@ function SettingsPanel(props: { value: Settings; onChange: (v: Settings) => void
     <div className="modal" onClick={onClose}>
       <div className="panel" onClick={(e) => e.stopPropagation()}>
         <div className="panel-head">
-          <button onClick={onClose}>{t("close")}</button>
+          <button onClick={onClose} title={t("close")} aria-label={t("close")}><Icon name="x" /></button>
         </div>
         <label>
           {t("detect")}

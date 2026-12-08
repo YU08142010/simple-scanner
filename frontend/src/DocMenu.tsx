@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Doc } from "./api";
+import Icon from "./Icon";
 import { t } from "./i18n";
 
 export type MenuTarget = { doc: Doc; x: number; y: number };
@@ -30,7 +31,9 @@ export default function DocMenu(p: Props) {
       <div className="menu" style={{ left: x, top: y }} onClick={(e) => e.stopPropagation()}>
         {moving ? (
           <>
-            <button onClick={() => setMoving(false)}>‹ {t("move")}</button>
+            <button onClick={() => setMoving(false)}>
+              <Icon name="back" size={18} /> {t("move")}
+            </button>
             <button onClick={act(() => p.onMove(null))}>/</button>
             {p.folders.map((f) => (
               <button
@@ -45,13 +48,13 @@ export default function DocMenu(p: Props) {
           </>
         ) : (
           <>
-            <button onClick={act(p.onOpen)}>{t("open")}</button>
-            <button onClick={act(p.onDuplicate)}>{t("duplicate")}</button>
-            <button onClick={act(p.onRename)}>{t("rename")}</button>
-            <button onClick={() => setMoving(true)}>{t("move")} ›</button>
-            <button onClick={act(p.onDownload)}>{t("download")}</button>
+            <button onClick={act(p.onOpen)}><Icon name="open" size={18} /> {t("open")}</button>
+            <button onClick={act(p.onDuplicate)}><Icon name="copy" size={18} /> {t("duplicate")}</button>
+            <button onClick={act(p.onRename)}><Icon name="pencil" size={18} /> {t("rename")}</button>
+            <button onClick={() => setMoving(true)}><Icon name="move" size={18} /> {t("move")}</button>
+            <button onClick={act(p.onDownload)}><Icon name="download" size={18} /> {t("download")}</button>
             <button className="danger" onClick={act(p.onDelete)}>
-              {t("del")}
+              <Icon name="trash" size={18} /> {t("del")}
             </button>
           </>
         )}

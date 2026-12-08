@@ -1,0 +1,38 @@
+from datetime import date, datetime, timezone
+
+from sqlalchemy import Date, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from .db import Base
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Directory(Base):
+    __tablename__ = "directories"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("directories.id"), nullable=True, index=True)
+    name: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class Document(Base):
+    __tablename__ = "documents"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)
+    directory_id: Mapped[int | None] = mapped_column(ForeignKey("directories.id"), nullable=True, index=True)
+    title: Mapped[str] = mapped_column(String(255))
+    tags: Mapped[str] = mapped_column(String(1000), default="")
+    doc_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    original_name: Mapped[str] = mapped_column(String(255), default="")
+    mime: Mapped[str] = mapped_column(String(100), default="image/jpeg")
+    file_path: Mapped[str] = mapped_column(String(500))
+    thumb_path: Mapped[str] = mapped_column(String(500))
+    ocr_text: Mapped[str] = mapped_column(Text, default="")
+    ocr_status: Mapped[str] = mapped_column(String(20), default="pending")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

@@ -1,0 +1,329 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, Dir, Doc } from "./api";
+
+type Flat = { dir: Dir; depth: number };
+
+function flatten(dirs: Dir[]): Flat[] {
+  const by = new Map<number | null, Dir[]>();
+  for (const d of dirs) by.set(d.parent_id, [...(by.get(d.parent_id) ?? []), d]);
+  const out: Flat[] = [];
+  const walk = (pid: number | null, depth: number) => {
+    for (const d of by.get(pid) ?? []) {
+      out.push({ dir: d, depth });
+      walk(d.id, depth + 1);
+    }
+  };
+  walk(null, 0);
+  return out;
+}
+
+function descendants(dirs: Dir[], id: number): Set<number> {
+  const s = new Set<number>([id]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const d of dirs) {
+      if (d.parent_id != null && s.has(d.parent_id) && !s.has(d.id)) {
+        s.add(d.id);
+        grew = true;
+      }
+    }
+  }
+  return s;
+}
+
+export default function App() {
+  const [dirs, setDirs] = useState<Dir[]>([]);
+  const [cur, setCur] = useState<number | null>(null);
+  const [docs, setDocs] = useState<Doc[]>([]);
+  const [q, setQ] = useState("");
+  const [tag, setTag] = useState("");
+  const [open, setOpen] = useState<number | null>(null);
+  const [menu, setMenu] = useState(false);
+  const [error, setError] = useState("");
+  const camera = useRef<HTMLInputElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+
+  const flat = useMemo(() => flatten(dirs), [dirs]);
+  const curDir = dirs.find((d) => d.id === cur) ?? null;
+
+  const run = useCallback(async <T,>(fn: () => Promise<T>) => {
+    try {
+      setError("");
+      return await fn();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, []);
+
+  const loadDirs = useCallback(() => run(async () => setDirs(await api.dirs())), [run]);
+  const loadDocs = useCallback(
+    () => run(async () => setDocs(await api.docs({ directory_id: cur, q, tag }))),
+    [run, cur, q, tag],
+  );
+
+  useEffect(() => void loadDirs(), [loadDirs]);
+  useEffect(() => {
+    const t = setTimeout(loadDocs, q ? 250 : 0);
+    return () => clearTimeout(t);
+  }, [loadDocs, q]);
+
+  // OCR中の書類がある間は定期的に更新
+  useEffect(() => {
+    if (!docs.some((d) => d.ocr_status === "pending")) return;
+    const t = setInterval(loadDocs, 3000);
+    return () => clearInterval(t);
+  }, [docs, loadDocs]);
+
+  const onFiles = async (files: FileList | null) => {
+    if (!files) return;
+    for (const f of Array.from(files)) await run(() => api.upload(f, cur));
+    await loadDocs();
+  };
+
+  const newDir = async () => {
+    const name = window.prompt("名前");
+    if (!name) return;
+    await run(() => api.createDir(name, cur));
+    await loadDirs();
+  };
+  const renameDir = async () => {
+    if (!curDir) return;
+    const name = window.prompt("名前", curDir.name);
+    if (!name || name === curDir.name) return;
+    await run(() => api.renameDir(curDir.id, name));
+    await loadDirs();
+  };
+  const moveDir = async (parent: number | null) => {
+    if (!curDir) return;
+    await run(() => api.moveDir(curDir.id, parent));
+    await loadDirs();
+  };
+  const deleteDir = async () => {
+    if (!curDir || !window.confirm(`${curDir.name} を削除`)) return;
+    const ok = await run(async () => (await api.deleteDir(curDir.id), true));
+    if (ok) {
+      setCur(curDir.parent_id);
+      await loadDirs();
+    }
+  };
+
+  const select = (id: number | null) => {
+    setCur(id);
+    setQ("");
+    setTag("");
+    setMenu(false);
+  };
+
+  const blocked = curDir ? descendants(dirs, curDir.id) : new Set<number>();
+  const searching = q !== "" || tag !== "";
+
+  return (
+    <div className="app">
+      <aside className={menu ? "side open" : "side"}>
+        <button className={cur === null && !searching ? "node active" : "node"} onClick={() => select(null)}>
+          /
+        </button>
+        {flat.map(({ dir, depth }) => (
+          <button
+            key={dir.id}
+            className={cur === dir.id && !searching ? "node active" : "node"}
+            style={{ paddingLeft: 12 + depth * 16 }}
+            onClick={() => select(dir.id)}
+          >
+            {dir.name}
+          </button>
+        ))}
+      </aside>
+
+      <main>
+        <header>
+          <button className="icon menu-btn" onClick={() => setMenu(!menu)}>
+            ☰
+          </button>
+          <input type="search" placeholder="検索" value={q} onChange={(e) => setQ(e.target.value)} />
+          <button onClick={() => camera.current?.click()}>撮影</button>
+          <button onClick={() => picker.current?.click()}>追加</button>
+          <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={(e) => (onFiles(e.target.files), (e.target.value = ""))} />
+          <input ref={picker} type="file" accept="image/*" multiple hidden onChange={(e) => (onFiles(e.target.files), (e.target.value = ""))} />
+        </header>
+
+        <div className="bar">
+          {tag && (
+            <button className="chip active" onClick={() => setTag("")}>
+              {tag} ×
+            </button>
+          )}
+          {!searching && (
+            <>
+              <button onClick={newDir}>新規フォルダ</button>
+              {curDir && (
+                <>
+                  <button onClick={renameDir}>名前変更</button>
+                  <select value="" onChange={(e) => e.target.value !== "" && moveDir(e.target.value === "root" ? null : Number(e.target.value))}>
+                    <option value="">移動</option>
+                    {curDir.parent_id !== null && <option value="root">/</option>}
+                    {flat
+                      .filter(({ dir }) => !blocked.has(dir.id) && dir.id !== curDir.parent_id)
+                      .map(({ dir, depth }) => (
+                        <option key={dir.id} value={dir.id}>
+                          {"  ".repeat(depth)}
+                          {dir.name}
+                        </option>
+                      ))}
+                  </select>
+                  <button className="danger" onClick={deleteDir}>
+                    削除
+                  </button>
+                </>
+              )}
+            </>
+          )}
+        </div>
+
+        {error && <div className="error">{error}</div>}
+
+        <div className="grid">
+          {docs.map((d) => (
+            <button key={d.id} className="card" onClick={() => setOpen(d.id)}>
+              <img src={api.thumbUrl(d.id)} alt="" loading="lazy" />
+              <span className="title">{d.title}</span>
+              {d.ocr_status === "pending" && <span className="badge">OCR</span>}
+            </button>
+          ))}
+        </div>
+      </main>
+
+      {open !== null && (
+        <Detail
+          id={open}
+          dirs={flat}
+          onClose={() => setOpen(null)}
+          onChanged={loadDocs}
+          onTag={(t) => {
+            setTag(t);
+            setQ("");
+            setOpen(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function Detail(props: {
+  id: number;
+  dirs: Flat[];
+  onClose: () => void;
+  onChanged: () => void;
+  onTag: (t: string) => void;
+}) {
+  const { id, dirs, onClose, onChanged, onTag } = props;
+  const [doc, setDoc] = useState<Doc | null>(null);
+  const [title, setTitle] = useState("");
+  const [tags, setTags] = useState("");
+  const [date, setDate] = useState("");
+  const [error, setError] = useState("");
+
+  const apply = (d: Doc) => {
+    setDoc(d);
+    setTitle(d.title);
+    setTags(d.tags.join(", "));
+    setDate(d.doc_date ?? "");
+  };
+
+  useEffect(() => {
+    api.doc(id).then(apply).catch((e) => setError(String(e.message ?? e)));
+  }, [id]);
+
+  useEffect(() => {
+    if (doc?.ocr_status !== "pending") return;
+    const t = setInterval(() => api.doc(id).then((d) => setDoc((o) => (o ? { ...o, ocr_text: d.ocr_text, ocr_status: d.ocr_status } : d))), 3000);
+    return () => clearInterval(t);
+  }, [doc?.ocr_status, id]);
+
+  const save = async (body: Record<string, unknown>) => {
+    try {
+      setError("");
+      apply(await api.patchDoc(id, body));
+      onChanged();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const remove = async () => {
+    if (!window.confirm("削除")) return;
+    await api.deleteDoc(id);
+    onChanged();
+    onClose();
+  };
+
+  if (!doc) return null;
+  const tagList = () => tags.split(",").map((t) => t.trim()).filter(Boolean);
+
+  return (
+    <div className="modal" onClick={onClose}>
+      <div className="panel" onClick={(e) => e.stopPropagation()}>
+        <div className="panel-head">
+          <button onClick={onClose}>閉じる</button>
+          <a className="btn" href={api.fileUrl(id, true)}>
+            ダウンロード
+          </a>
+          <button className="danger" onClick={remove}>
+            削除
+          </button>
+        </div>
+        {error && <div className="error">{error}</div>}
+        <a href={api.fileUrl(id)} target="_blank" rel="noreferrer">
+          <img className="full" src={api.fileUrl(id)} alt="" />
+        </a>
+        <label>
+          タイトル
+          <input value={title} onChange={(e) => setTitle(e.target.value)} onBlur={() => title.trim() && title !== doc.title && save({ title })} />
+        </label>
+        <label>
+          日付
+          <input
+            type="date"
+            value={date}
+            onChange={(e) => {
+              setDate(e.target.value);
+              save(e.target.value ? { doc_date: e.target.value } : { clear_date: true });
+            }}
+          />
+        </label>
+        <label>
+          タグ
+          <input value={tags} onChange={(e) => setTags(e.target.value)} onBlur={() => save({ tags: tagList() })} />
+        </label>
+        <div className="chips">
+          {doc.tags.map((t) => (
+            <button key={t} className="chip" onClick={() => onTag(t)}>
+              {t}
+            </button>
+          ))}
+        </div>
+        <label>
+          フォルダ
+          <select value={doc.directory_id ?? ""} onChange={(e) => save({ move: true, directory_id: e.target.value === "" ? null : Number(e.target.value) })}>
+            <option value="">/</option>
+            {dirs.map(({ dir, depth }) => (
+              <option key={dir.id} value={dir.id}>
+                {"  ".repeat(depth)}
+                {dir.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          OCR
+          {doc.ocr_status === "failed" && (
+            <button onClick={() => api.retryOcr(id).then(() => api.doc(id)).then(apply)}>再実行</button>
+          )}
+          <textarea readOnly value={doc.ocr_status === "pending" ? "…" : doc.ocr_text} rows={8} />
+        </label>
+      </div>
+    </div>
+  );
+}

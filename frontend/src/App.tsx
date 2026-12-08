@@ -78,6 +78,39 @@ export default function App() {
   };
 
   const flat = useMemo(() => flatten(dirs), [dirs]);
+  // サイドバーの開閉(開いているフォルダのID)。端末に覚えておく
+  const [expanded, setExpanded] = useState<Set<number>>(() => {
+    try {
+      return new Set<number>(JSON.parse(localStorage.getItem("simple-scanner.expanded") ?? "[]"));
+    } catch {
+      return new Set();
+    }
+  });
+  const setOpenDirs = (f: (s: Set<number>) => Set<number>) =>
+    setExpanded((cur) => {
+      const n = f(cur);
+      localStorage.setItem("simple-scanner.expanded", JSON.stringify([...n]));
+      return n;
+    });
+  const hasChildren = useMemo(() => new Set(dirs.map((d) => d.parent_id).filter((x): x is number => x !== null)), [dirs]);
+  const visible = useMemo(() => {
+    const parent = new Map(dirs.map((d) => [d.id, d.parent_id]));
+    return flat.filter(({ dir }) => {
+      for (let p = dir.parent_id; p !== null && p !== undefined; p = parent.get(p) ?? null) if (!expanded.has(p)) return false;
+      return true;
+    });
+  }, [flat, dirs, expanded]);
+  const clickDir = (id: number) => {
+    const selected = cur === id && !searching && !trashView;
+    select(id);
+    if (!hasChildren.has(id)) return;
+    // 選んでいないフォルダは開く。すでに選んでいるフォルダは、開閉を切り替える
+    setOpenDirs((cur) => {
+      const n = new Set(cur);
+      selected && n.has(id) ? n.delete(id) : n.add(id);
+      return n;
+    });
+  };
   const curDir = dirs.find((d) => d.id === cur) ?? null;
 
   const run = useCallback(async <T,>(fn: () => Promise<T>) => {
@@ -181,6 +214,7 @@ export default function App() {
   const newDir = async (parent: number | null) => {
     const name = await askText(t("name"));
     if (!name) return;
+    if (parent !== null) setOpenDirs((c) => new Set(c).add(parent));
     await run(() => api.createDir(name, parent));
     await loadDirs();
   };
@@ -224,21 +258,27 @@ export default function App() {
         <button
           className={cur === null && !searching && !trashView ? "node active" : "node"}
           onClick={() => press.clicked() && select(null)}
+          title={t("root")}
+          aria-label={t("root")}
           {...press.bind((x, y) => setMenuDir({ dir: null, x, y }), true)}
         >
-          /
+          <Icon name="home" size={18} />
         </button>
-        {flat.map(({ dir, depth }) => (
-          <button
-            key={dir.id}
-            className={cur === dir.id && !searching && !trashView ? "node active" : "node"}
-            style={{ paddingLeft: 12 + depth * 16 }}
-            onClick={() => press.clicked() && select(dir.id)}
-            {...press.bind((x, y) => setMenuDir({ dir, x, y }), true)}
-          >
-            {dir.name}
-          </button>
-        ))}
+        {visible.map(({ dir, depth }) => {
+          const isOpen = hasChildren.has(dir.id) ? expanded.has(dir.id) : cur === dir.id && !searching && !trashView;
+          return (
+            <button
+              key={dir.id}
+              className={cur === dir.id && !searching && !trashView ? "node active" : "node"}
+              style={{ paddingLeft: 12 + depth * 16 }}
+              onClick={() => press.clicked() && clickDir(dir.id)}
+              {...press.bind((x, y) => setMenuDir({ dir, x, y }), true)}
+            >
+              <Icon name={isOpen ? "folderopen" : "folder"} size={18} />
+              <span>{dir.name}</span>
+            </button>
+          );
+        })}
         <button
           className={trashView ? "node trash active" : "node trash"}
           onClick={() => (setTrashView(true), setQ(""), setTag(""), setMenu(false))}

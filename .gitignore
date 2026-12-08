@@ -1,0 +1,43 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# Editors / IDEs
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Logs
+*.log
+logs/
+
+# Dependencies / build artifacts
+node_modules/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+dist/
+build/
+target/
+coverage/
+
+# Uploaded / scanned documents and local data (do not commit user data)
+data/
+uploads/
+storage/
+*.sqlite
+*.sqlite3
+*.db
+
+# Claude Code / OMC local state
+.claude/settings.local.json
+.omc/

@@ -286,6 +286,7 @@ export default function App() {
           aria-label={t("trash")}
         >
           <Icon name="trash" size={18} />
+          <span>{t("trash")}</span>
         </button>
       </aside>
 

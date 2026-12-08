@@ -73,6 +73,7 @@ export const api = {
   },
   patchDoc: (id: number, body: Record<string, unknown>) =>
     req<Doc>(`/api/documents/${id}`, json("PATCH", body)),
+  duplicateDoc: (id: number) => req<Doc>(`/api/documents/${id}/duplicate`, { method: "POST" }),
   retryOcr: (id: number) => req<Doc>(`/api/documents/${id}/ocr`, { method: "POST" }),
   deleteDoc: (id: number) => req<void>(`/api/documents/${id}`, { method: "DELETE" }),
   rescan: (id: number, corners: [number, number][] | null, o: Strength = {}) =>

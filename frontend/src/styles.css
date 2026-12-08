@@ -75,3 +75,11 @@ input[type="range"] { padding: 0; }
 .seg button:first-child { border-radius: 8px 0 0 8px; }
 .seg button:last-child { border-radius: 0 8px 8px 0; }
 .seg button.on { background: #2563eb; color: #fff; border-color: #2563eb; }
+.card { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+.card img { -webkit-user-drag: none; pointer-events: none; }
+.menu-back { position: fixed; inset: 0; z-index: 20; }
+.menu { position: fixed; width: 200px; max-height: 70vh; overflow-y: auto; background: #fff; border: 1px solid #d1d5db; border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2); padding: 4px; display: flex; flex-direction: column; }
+.menu button { border: 0; background: none; text-align: left; padding: 10px 12px; border-radius: 6px; }
+.menu button:hover:not(:disabled) { background: #f3f4f6; }
+.menu button:disabled { color: #9ca3af; }
+.menu button.danger { color: #dc2626; }

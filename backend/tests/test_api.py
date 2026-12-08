@@ -93,3 +93,15 @@ def test_titles_are_unique_per_directory(client):
     r = client.patch(f"/api/documents/{ids['image (3)']}", json={"title": "image"})
     assert r.json()["title"] == "image (3)"  # image と image (2) は使用済み。自分の元の名前が空く
     assert len({d["title"] for d in client.get("/api/documents?root=true").json()}) == 4
+
+
+def test_duplicate_document(client, tmp_path):
+    a = upload(client, title="memo").json()
+    b = client.post(f"/api/documents/{a['id']}/duplicate")
+    assert b.status_code == 201
+    b = b.json()
+    assert b["id"] != a["id"] and b["title"] == "memo (2)"
+    # 複製を消しても元の画像は残る
+    assert client.delete(f"/api/documents/{b['id']}").status_code == 204
+    assert client.get(f"/api/documents/{a['id']}/file").status_code == 200
+    assert client.post("/api/documents/9999/duplicate").status_code == 404

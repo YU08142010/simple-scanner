@@ -42,6 +42,8 @@ const ja = {
   update_to: (v: string) => `v${v} に更新`,
   camera_error: "カメラを使用できません",
   shutter: "撮影",
+  open: "開く",
+  duplicate: "複製",
 };
 
 const en: typeof ja = {
@@ -86,6 +88,8 @@ const en: typeof ja = {
   update_to: (v: string) => `Update to v${v}`,
   camera_error: "Camera unavailable",
   shutter: "Shutter",
+  open: "Open",
+  duplicate: "Duplicate",
 };
 
 const dicts = { ja, en };

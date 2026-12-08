@@ -25,6 +25,9 @@ const P: Record<string, string> = {
   down: "M12 5v14M6 13l6 6 6-6",
   rotl: "M4 6v5h5M4 11a8 8 0 1 1 2 6",
   rotr: "M20 6v5h-5M20 11a8 8 0 1 0-2 6",
+  folder: "M3 6h6l2 2h10v11H3z",
+  folderopen: "M3 19V5h6l2 2h8v3M3 19l2.5-9H22l-2.5 9z",
+  home: "M4 11l8-7 8 7M6 10v10h12V10M10 20v-6h4v6",
   back: "M15 5l-7 7 7 7",
 };
 

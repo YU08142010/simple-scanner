@@ -255,7 +255,6 @@ export default function App() {
     setCur(id);
     setQ("");
     setTag("");
-    setMenu(false);
   };
 
   const blocked = curDir ? descendants(dirs, curDir.id) : new Set<number>();
@@ -268,6 +267,9 @@ export default function App() {
         onClick={(e) => e.target === e.currentTarget && press.clicked() && select(null)}
         {...press.bind((x, y) => setMenuDir({ dir: null, x, y }))}
       >
+        <button className="node side-back" onClick={() => setMenu(false)} title={t("back")} aria-label={t("back")}>
+          <Icon name="back" size={18} />
+        </button>
         <button
           className={cur === null && !searching && !trashView ? "node active" : "node"}
           onClick={() => press.clicked() && select(null)}
@@ -294,7 +296,7 @@ export default function App() {
         })}
         <button
           className={trashView ? "node trash active" : "node trash"}
-          onClick={() => (setTrashView(true), setQ(""), setTag(""), setMenu(false))}
+          onClick={() => (setTrashView(true), setQ(""), setTag(""))}
           title={t("trash")}
           aria-label={t("trash")}
         >

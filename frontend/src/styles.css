@@ -39,6 +39,7 @@ label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color:
 
 @media (max-width: 720px) {
   .menu-btn { display: inline-block; }
+  .side-back { display: flex; }
   .side { position: fixed; inset: 0 auto 0 0; background: #fff; z-index: 5; transform: translateX(-100%); transition: transform 0.15s; width: 260px; }
   .side.open { transform: none; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.4); }
 }
@@ -137,3 +138,5 @@ input.switch:checked::after { transform: translateX(18px); }
 .shutter-wrap .ring { fill: none; stroke: #22c55e; stroke-width: 4; stroke-linecap: round; transition: stroke-dasharray 0.2s linear; }
 .shutter-wrap.blur .ring { stroke: #f59e0b; }
 .shutter-wrap.blur .track { stroke: #f59e0b; opacity: 0.5; }
+.side-back { display: none; border-bottom: 1px solid #e5e7eb; margin-bottom: 4px; }
+@media (max-width: 720px) { .side-back { display: flex; } }

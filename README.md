@@ -18,16 +18,6 @@ A server-hosted application for photographing paper documents with a smartphone,
 - OCR is heavy, so it runs asynchronously in the background, separate from uploads
 - Storage capacity is large, and the storage location can be expanded easily
 
-## Features (Planned)
-
-- [ ] Capture and upload from a smartphone (PWA)
-- [ ] Directory (folder) management: create, rename, move, and delete directories, and file documents into them
-- [ ] Save and list documents (with thumbnails)
-- [ ] Metadata management (title, tags, date, etc.)
-- [ ] Text extraction and full-text search via OCR
-- [ ] Download and delete
-- [ ] (Future) Multi-user support and authentication
-
 ## Tech Stack
 
 | Area | Technology |
@@ -41,19 +31,7 @@ A server-hosted application for photographing paper documents with a smartphone,
 | Runtime | LXC/VM on Proxmox + Docker Compose |
 | External access | Tailscale Serve (HTTPS) |
 
-## Architecture
-
-```
-Smartphone (PWA)
-   |  HTTPS (Tailscale Serve)
-   v
-Frontend (React + Vite) --> Backend (FastAPI) --> PostgreSQL
-                                  |
-                                  +--> Image storage (disk)
-                                  +--> OCR jobs (Tesseract)
-```
-
-## Directory Structure (Planned)
+## Directory Structure
 
 ```
 simple-scanner/
@@ -63,15 +41,6 @@ simple-scanner/
   README.md
   README.ja.md
 ```
-
-## Setup
-
-Not yet available. To be added once the project skeleton is created.
-
-## Notes
-
-- HTTPS access is required to use the smartphone camera (handled by Tailscale Serve)
-- Document images and DB files are not committed to the repository (excluded via `.gitignore`)
 
 ## License
 

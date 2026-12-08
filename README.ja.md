@@ -40,7 +40,7 @@ simple-scanner/
   docker-compose.yml
   README.md
   README.ja.md
-```s
+```
 
 ## ライセンス
 

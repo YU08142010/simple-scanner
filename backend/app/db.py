@@ -1,4 +1,4 @@
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from . import config
@@ -32,6 +32,7 @@ _ADDED_COLUMNS = {
         "corners": "VARCHAR(500)",
         "scan_status": "VARCHAR(20) NOT NULL DEFAULT 'none'",
         "rev": "INTEGER NOT NULL DEFAULT 0",
+        "deleted_at": "TIMESTAMP",
     }
 }
 
@@ -46,3 +47,20 @@ def ensure_columns() -> None:
             for name, ddl in cols.items():
                 if name not in have:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+
+
+def migrate_pages() -> None:
+    """旧版(1書類1画像)のデータから、1ページ目の Page を作る。"""
+    from .models import Document, Page
+
+    with SessionLocal() as db:
+        have = set(db.scalars(select(Page.document_id)).all())
+        for d in db.scalars(select(Document)).all():
+            if d.id in have or not d.file_path:
+                continue
+            db.add(Page(
+                user_id=d.user_id, document_id=d.id, position=0, mime=d.mime, file_path=d.file_path,
+                thumb_path=d.thumb_path, processed_path=d.processed_path, corners=d.corners,
+                scan_status=d.scan_status, rev=d.rev, ocr_text=d.ocr_text, ocr_status=d.ocr_status,
+            ))
+        db.commit()

@@ -10,3 +10,4 @@ DEFAULT_USER_ID = 1
 # 色補正の既定の強さ(0〜1)。画面の設定で上書きできる
 SATURATION_DEFAULT = float(os.getenv("SATURATION_DEFAULT", "0.3"))
 CONTRAST_DEFAULT = float(os.getenv("CONTRAST_DEFAULT", "0.35"))
+TRASH_DAYS = int(os.getenv("TRASH_DAYS", "30"))  # ゴミ箱に残す日数

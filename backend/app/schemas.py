@@ -1,3 +1,4 @@
+import datetime as dt
 from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -30,6 +31,21 @@ class DocumentPatch(BaseModel):
     move: bool = False  # directory_id を変更する場合は true
 
 
+class PageOut(BaseModel):
+    id: int
+    position: int
+    rev: int
+    has_processed: bool
+    corners: list[list[float]] | None
+    scan_status: str
+    ocr_status: str
+
+
+class Suggest(BaseModel):
+    title: str | None = None
+    date: dt.date | None = None
+
+
 class DocumentOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
@@ -40,11 +56,21 @@ class DocumentOut(BaseModel):
     original_name: str
     ocr_status: str
     scan_status: str
-    has_processed: bool
-    corners: list[list[float]] | None
     rev: int
     created_at: datetime
+    deleted_at: datetime | None = None
+    pages: list[PageOut] = []
     ocr_text: str = ""
+    snippet: str = ""
+    suggest: Suggest | None = None
+
+
+class PageOrder(BaseModel):
+    ids: list[int]
+
+
+class RotateIn(BaseModel):
+    degrees: int  # 90 / -90 / 180
 
 
 class ScanIn(BaseModel):

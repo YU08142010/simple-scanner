@@ -6,8 +6,20 @@ from fastapi import FastAPI, Request
 from fastapi.responses import StreamingResponse
 
 from . import config, events
-from .db import Base, engine, ensure_columns
+from .db import Base, engine, ensure_columns, migrate_pages
 from .routes import detect, directories, documents, update
+import threading
+
+
+def _purge_loop() -> None:
+    import time
+
+    while True:
+        try:
+            documents.purge_trash()
+        except Exception:
+            pass
+        time.sleep(6 * 3600)
 
 
 @asynccontextmanager
@@ -18,6 +30,8 @@ async def lifespan(_: FastAPI):
         Path(config.DATABASE_URL.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
     Base.metadata.create_all(engine)
     ensure_columns()
+    migrate_pages()
+    threading.Thread(target=_purge_loop, daemon=True).start()
     update.start_checker()
     yield
 

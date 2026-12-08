@@ -79,3 +79,16 @@ def duplicate(file_rel: str, thumb_rel: str, processed_rel: str | None) -> tuple
             (config.STORAGE_DIR / dst).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(config.STORAGE_DIR / src, config.STORAGE_DIR / dst)
     return new_file, new_thumb, new_proc
+
+
+def rotate_inplace(file_rel: str, degrees: int) -> None:
+    """原本の画像を、時計回りに degrees 度回して上書きする。"""
+    path = config.STORAGE_DIR / file_rel
+    with Image.open(path) as im:
+        fmt = im.format or "JPEG"
+        img = ImageOps.exif_transpose(im).rotate(-degrees, expand=True)
+        if fmt == "JPEG":
+            img = img.convert("RGB")
+            img.save(path, "JPEG", quality=95)
+        else:
+            img.save(path, fmt)

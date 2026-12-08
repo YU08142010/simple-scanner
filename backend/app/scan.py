@@ -23,7 +23,14 @@ def order_points(pts: np.ndarray) -> np.ndarray:
     return np.array([pts[np.argmin(s)], pts[np.argmin(d)], pts[np.argmax(s)], pts[np.argmax(d)]], dtype=np.float32)
 
 
+def _is_full_frame(q: np.ndarray, w: int, h: int, margin: float = 0.015) -> bool:
+    """四隅がすべて画像の端にある(=画像全体を囲んでいる)か。"""
+    near = (q[:, 0] < margin * w) | (q[:, 0] > (1 - margin) * w) | (q[:, 1] < margin * h) | (q[:, 1] > (1 - margin) * h)
+    return bool(near.all())
+
+
 def _quad_from_mask(mask: np.ndarray, min_area: float, max_area: float) -> np.ndarray | None:
+    h, w = mask.shape[:2]
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     for c in sorted(contours, key=cv2.contourArea, reverse=True)[:5]:
         area = cv2.contourArea(c)
@@ -36,8 +43,45 @@ def _quad_from_mask(mask: np.ndarray, min_area: float, max_area: float) -> np.nd
         for eps in (0.02, 0.03, 0.05, 0.08):
             approx = cv2.approxPolyDP(hull, eps * peri, True)
             if len(approx) == 4:
-                return approx.reshape(4, 2)
+                quad = approx.reshape(4, 2)
+                if not _is_full_frame(quad, w, h):
+                    return _refine(quad, c, w, h)
+                break
     return None
+
+
+def _refine(quad: np.ndarray, contour: np.ndarray, w: int, h: int) -> np.ndarray:
+    """各辺の近くの輪郭点に直線を当てはめ、その交点を角にする(近似で生じた角のずれを直す)。"""
+    pts = contour.reshape(-1, 2).astype(np.float32)
+    diag = float(np.hypot(w, h))
+    quad = quad.astype(np.float32)
+    lines = []
+    for i in range(4):
+        a, b = quad[i], quad[(i + 1) % 4]
+        ab = b - a
+        length = float(np.linalg.norm(ab))
+        if length < 1:
+            return quad
+        u = ab / length
+        n = np.array([-u[1], u[0]], dtype=np.float32)
+        rel = pts - a
+        t = (rel * u).sum(axis=1) / length
+        near = np.abs((rel * n).sum(axis=1)) < 0.04 * diag
+        sel = pts[(t > 0.1) & (t < 0.9) & near]
+        if len(sel) < 10:
+            return quad
+        vx, vy, x0, y0 = cv2.fitLine(sel, cv2.DIST_HUBER, 0, 0.01, 0.01).ravel()
+        lines.append((np.array([x0, y0], dtype=np.float32), np.array([vx, vy], dtype=np.float32)))
+    out = []
+    for i in range(4):
+        p1, d1 = lines[i - 1]
+        p2, d2 = lines[i]
+        m = np.array([d1, -d2], dtype=np.float32).T
+        if abs(np.linalg.det(m)) < 1e-3:
+            return quad
+        out.append(p1 + np.linalg.solve(m, p2 - p1)[0] * d1)
+    out = np.array(out, dtype=np.float32)
+    return out if np.abs(out - quad).max() < 0.1 * diag else quad
 
 
 def detect_corners(img: np.ndarray) -> list[list[float]] | None:
@@ -50,16 +94,15 @@ def detect_corners(img: np.ndarray) -> list[list[float]] | None:
     gray = cv2.GaussianBlur(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), (7, 7), 0)
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
 
-    masks = []
-    _, otsu = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    masks.append(cv2.morphologyEx(otsu, cv2.MORPH_OPEN, kernel, iterations=2))
+    # 1. 輪郭(エッジ)で囲まれた領域。白い余白や印刷の濃淡に左右されにくい
     edges = cv2.Canny(gray, 40, 120)
     edges = cv2.morphologyEx(cv2.dilate(edges, kernel, iterations=2), cv2.MORPH_CLOSE, kernel, iterations=3)
-    # 閉じた輪郭の内側を塗りつぶす
     filled = edges.copy()
     cnts, _ = cv2.findContours(edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     cv2.drawContours(filled, cnts, -1, 255, thickness=cv2.FILLED)
-    masks.append(filled)
+    # 2. 明るい領域(暗い机の上の明るい紙)
+    _, otsu = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    masks = [filled, cv2.morphologyEx(otsu, cv2.MORPH_OPEN, kernel, iterations=2)]
 
     for m in masks:
         quad = _quad_from_mask(m, 0.15 * total, 0.985 * total)

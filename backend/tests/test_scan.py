@@ -85,3 +85,29 @@ def test_api_auto_scan_and_manual_corners(client):
     assert np.abs(np.array(r.json()["corners"]) - PAPER).max() < 0.02
 
     assert client.delete(f"/api/documents/{doc['id']}").status_code == 204
+
+
+def test_detects_white_paper_with_dark_print_on_light_desk():
+    """明るい灰色の机に、白い余白と濃い印刷がある紙(実機で失敗した条件)。"""
+    w, h = 1200, 900
+    quad = np.array([[0.15, 0.13], [0.93, 0.14], [0.92, 0.85], [0.15, 0.89]])
+    rng = np.random.default_rng(0)
+    gx = np.linspace(150, 200, w, dtype=np.float32)[None, :, None]  # 机の明るさムラ
+    img = np.repeat(np.repeat(gx, h, axis=0), 3, axis=2).copy()
+    pts = (quad * [w, h]).astype(np.int32)
+    cv2.fillConvexPoly(img, pts, (235, 235, 235))
+    center = pts.mean(axis=0)
+    inner = (center + (pts - center) * 0.93).astype(np.int32)  # 白い余白を残す
+    cv2.fillConvexPoly(img, inner, (150, 70, 20))  # 濃い青の印刷
+    img = np.clip(img + rng.normal(0, 4, img.shape), 0, 255).astype(np.uint8)
+
+    found = scan.detect_corners(img)
+    assert found is not None
+    assert np.abs(np.array(found) - quad).max() < 0.03
+
+
+def test_full_frame_quad_is_rejected():
+    q = np.array([[2, 3], [998, 2], [999, 748], [1, 749]], dtype=np.float32)
+    assert scan._is_full_frame(q, 1000, 750)
+    inner = np.array([[150, 100], [900, 110], [890, 650], [140, 640]], dtype=np.float32)
+    assert not scan._is_full_frame(inner, 1000, 750)

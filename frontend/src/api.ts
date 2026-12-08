@@ -1,4 +1,12 @@
 export type Strength = { saturation?: number; contrast?: number };
+export type VersionInfo = {
+  current: string;
+  latest: string | null;
+  update_available: boolean;
+  can_update: boolean;
+  url: string | null;
+  error: string | null;
+};
 export type Dir = { id: number; parent_id: number | null; name: string };
 export type Doc = {
   id: number;
@@ -69,6 +77,9 @@ export const api = {
   deleteDoc: (id: number) => req<void>(`/api/documents/${id}`, { method: "DELETE" }),
   rescan: (id: number, corners: [number, number][] | null, o: Strength = {}) =>
     req<Doc>(`/api/documents/${id}/scan`, json("POST", { corners, ...o })),
+  version: () => req<VersionInfo>("/api/version"),
+  checkVersion: () => req<VersionInfo>("/api/version/check", { method: "POST" }),
+  update: () => req<{ updating_to: string }>("/api/update", { method: "POST" }),
   detect: async (blob: Blob) => {
     const f = new FormData();
     f.append("file", blob, "frame.jpg");

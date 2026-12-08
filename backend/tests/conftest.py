@@ -3,6 +3,7 @@ import tempfile
 
 _tmp = tempfile.mkdtemp()
 os.environ["DATABASE_URL"] = f"sqlite:///{_tmp}/test.db"
+os.environ["UPDATE_CHECK"] = "0"
 os.environ["STORAGE_DIR"] = f"{_tmp}/files"
 
 import pytest

@@ -1,3 +1,5 @@
+name: simple-scanner
+
 services:
   db:
     image: postgres:16-alpine
@@ -22,6 +24,8 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://scanner:${POSTGRES_PASSWORD}@db:5432/scanner
       STORAGE_DIR: /data/files
+      UPDATER_URL: http://updater:8081
+      UPDATER_TOKEN: ${UPDATER_TOKEN:-}
     volumes:
       - ${STORAGE_PATH:-./data/files}:/data/files
 
@@ -32,6 +36,19 @@ services:
       - backend
     ports:
       - "${HTTP_PORT:-8080}:80"
+
+  # サイトからの更新用。Docker の操作権限(ソケット)を持つのはこのサービスだけで、
+  # compose のネットワーク内からトークン付きでしか呼べない(ポートは公開しない)
+  updater:
+    build: ./updater
+    image: simple-scanner-updater
+    restart: unless-stopped
+    environment:
+      UPDATER_TOKEN: ${UPDATER_TOKEN:-}
+      REPO_DIR: ${REPO_DIR:-}
+      UPDATER_IMAGE: simple-scanner-updater
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
 
 volumes:
   db-data:

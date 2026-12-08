@@ -10,7 +10,7 @@
 ## 構成
 
 - `frontend/`: React + Vite(PWA)
-- `backend/`: Python + FastAPI + SQLAlchemy、OCRはTesseract(`jpn+eng`)
+- `backend/`: Python + FastAPI + SQLAlchemy、OCRはRapidOCR(日本語)、予備にTesseract
 - `docker-compose.yml`: frontend(nginx)、backend、PostgreSQL
 - DBは本番がPostgreSQL、テストとローカル実行はSQLite(`DATABASE_URL`で切り替え)
 
@@ -20,7 +20,7 @@
 - 1つの書類が属するディレクトリは1つだけ。横断的な分類はタグで行う
 - 画像ファイルは `STORAGE_DIR` 配下に一意なIDの名前で保存し、DBにはパスだけ記録する
 - JPEG/PNG/WEBPは原本のまま保存し、HEIC等はJPEGに変換する。一覧用サムネイルは別に生成する
-- アップロード後にバックグラウンドで、用紙の四隅の自動検出、透視変換によるクロップ、色味補正(影・色かぶりを除き背景を白に揃える。カラーは維持)を行い、その後OCRを実行する(`backend/app/scan.py`)
+- アップロード後にバックグラウンドで、用紙の四隅の自動検出、透視変換によるクロップ、色味補正(影・色かぶりを除き背景を白に揃える。カラーは維持)を行い、その後OCRを実行する(`backend/app/scan.py`)。OCRエンジンは RapidOCR(PaddleOCR系のONNX版)を標準とし、失敗時は Tesseract に切り替える(`backend/app/ocr.py`)。結果は日本語の文字間の空白を除いて保存する(検索のため)。評価(合成した日本語書類5枚)では、文字の誤り率が Tesseract 標準 2.1%、高精度データ 3.7%、RapidOCR 0.4%だった。二値化と `--psm 6` は悪化したので使わない
 - 補正前の原本は残し、補正済みと切り替えられる。補正済みを `processed/` に保存し、`rev` を更新ごとに増やしてURLのキャッシュを更新する
 - 四隅の検出は、輪郭(Canny)で囲まれた領域、明るい領域(Otsu)の順に試し、画像全体を囲む結果は不採用にする(白い紙の余白や濃い印刷、明るい机でも失敗しにくくするため)。見つからなければ画像全体のまま色補正だけを行う
 - 書類のタイトルは同じフォルダ内で重複させない。重複すると `名前 (2)` のように番号を付ける(アップロード、名前変更、フォルダ移動のすべて)
@@ -36,6 +36,14 @@
 - 撮影後は、既存の詳細画面を確認画面として使う(保存・破棄)。名前・フォルダ・クロップの微調整はそこで行う。書類は撮影時点で作成済みで、「破棄」で削除する
 - 設定(検出場所、自動シャッター、連続撮影、彩度、コントラスト)は端末の localStorage に保存する。彩度・コントラストは0〜100で、サーバーへは0〜1で送る
 - 画像処理の定数(検出のしきい値、`INSET`、`STABLE_MS` など)を変えたら、テストと実際の写真で確認する
+
+## バージョンと更新
+
+- バージョンは `backend/VERSION`(例: `1.0`)と、GitHub のタグ・リリース(`v1.0`)で管理する。更新のたびに小数を増やす(1.0 → 1.1 → 1.2)。メジャー(2.0 など)はユーザーが指示したときだけ上げる
+- `main` にマージしてプッシュするたびに、リリースを作る。手順: `develop` で `backend/VERSION` を上げてコミット → `main` にマージしてプッシュ → `git tag -a vX.Y -m "vX.Y"` → `git push origin vX.Y` → `gh release create vX.Y --generate-notes`
+- サーバーは約6時間ごとに GitHub の最新リリースを確認する(`backend/app/routes/update.py`)。新しい版があると、設定画面に「vX.Y に更新」が出る
+- 更新は `updater` サービス(`updater/`)が行う。Docker のソケットを持つのはこのサービスだけで、ポートは公開せず、トークン付きでタグ名(`vX.Y`)しか受け付けない。実際の更新(`git merge --ff-only` と `docker compose up -d --build`)は使い捨てコンテナで実行し、ログは `data/update.log` に出る
+- `.env` に `REPO_DIR`(リポジトリの絶対パス)と `UPDATER_TOKEN` が必要。無いと更新ボタンは出ない
 
 ## UIのルール
 

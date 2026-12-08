@@ -106,7 +106,7 @@ def detect_corners(img: np.ndarray) -> list[list[float]] | None:
     masks = [filled, cv2.morphologyEx(otsu, cv2.MORPH_OPEN, kernel, iterations=2)]
 
     for m in masks:
-        quad = _quad_from_mask(m, 0.15 * total, 0.985 * total)
+        quad = _quad_from_mask(m, 0.05 * total, 0.985 * total)
         if quad is not None:
             q = order_points(quad) / np.array([sw, sh], dtype=np.float32)
             q = q.mean(axis=0) + (q - q.mean(axis=0)) * INSET  # 輪郭を膨らませた分、机が縁に写らないよう内側へ寄せる

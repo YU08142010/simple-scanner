@@ -160,3 +160,22 @@ def test_upload_accepts_corners_and_strength(client):
     assert doc["corners"] == json.loads(manual)  # 画面で検出した角をそのまま使う
     bad = client.post("/api/documents", files={"file": ("p.jpg", buf.getvalue(), "image/jpeg")}, data={"saturation": "3"})
     assert bad.status_code == 422
+
+
+def test_ocr_normalize_removes_spaces_between_japanese_only():
+    from app.ocr import normalize
+
+    assert normalize("請 求 書") == "請求書"
+    assert normalize("合計 金額 270,600 円") == "合計金額270,600円"
+    assert normalize("Total 270,600 yen") == "Total 270,600 yen"  # 日本語が隣にない空白は残す
+    assert normalize("Meeting Notes 会議 メモ") == "Meeting Notes会議メモ"
+
+
+def test_small_paper_in_frame_is_detected():
+    w, h = 1600, 1200
+    img = np.full((h, w, 3), 150, np.uint8)
+    quad = np.array([[0.36, 0.38], [0.66, 0.37], [0.67, 0.64], [0.35, 0.65]])
+    cv2.fillConvexPoly(img, (quad * [w, h]).astype(np.int32), (238, 238, 238))
+    cv2.putText(img, "TEXT", (int(w * 0.42), int(h * 0.52)), cv2.FONT_HERSHEY_SIMPLEX, 2, (20, 20, 20), 5)
+    found = scan.detect_corners(img)
+    assert found is not None and np.abs(np.array(found) - quad).max() < 0.03

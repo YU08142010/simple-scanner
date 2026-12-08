@@ -102,3 +102,6 @@ button, .btn { display: inline-flex; align-items: center; justify-content: cente
 .snippet { font-size: 12px; color: #6b7280; padding: 0 8px 6px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .pages-badge { position: absolute; left: 6px; top: 6px; background: rgba(17,24,39,.8); color: #fff; font-size: 12px; border-radius: 10px; padding: 1px 8px; }
 .node.trash { margin-top: 12px; color: #6b7280; }
+.card.picked { outline: 3px solid #2563eb; outline-offset: -3px; }
+.check { position: absolute; right: 6px; bottom: 34px; width: 22px; height: 22px; border-radius: 50%; border: 2px solid #fff; background: rgba(17,24,39,.55); color: #fff; display: flex; align-items: center; justify-content: center; }
+.card.picked .check { background: #2563eb; }

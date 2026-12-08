@@ -61,6 +61,7 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [camera, setCamera] = useState<{ armed: boolean; mode: "single" | "multi"; docId?: number } | null>(null);
   const [trashView, setTrashView] = useState(false);
+  const [picked, setPicked] = useState<Set<number> | null>(null); // 選択中の書類(選択モードでないときは null)
   const [queued, setQueued] = useState(0);
   const [confirmMode, setConfirmMode] = useState<"single" | "multi">("single");
   const [shootDir, setShootDir] = useState<number | null>(null);
@@ -150,6 +151,23 @@ export default function App() {
     await loadDocs();
   };
 
+  const toggle = (id: number) =>
+    setPicked((p) => {
+      const n = new Set(p);
+      n.has(id) ? n.delete(id) : n.add(id);
+      return n;
+    });
+
+  const bulk = async (label: string, fn: (id: number) => Promise<unknown>, confirmFirst = false) => {
+    if (!picked || picked.size === 0) return;
+    if (confirmFirst && !(await ask(label))) return;
+    await run(async () => {
+      for (const id of picked) await fn(id);
+    });
+    setPicked(null);
+    await Promise.all([loadDocs(), loadDirs()]);
+  };
+
   const startShoot = async () => {
     const pick = await askChoice([
       { icon: "page", label: t("one_page") },
@@ -237,6 +255,9 @@ export default function App() {
           >
             <Icon name="camera" />
           </button>
+          <button className={picked ? "chip active" : ""} onClick={() => setPicked(picked ? null : new Set())} title={t("select")} aria-label={t("select")}>
+            <Icon name="select" />
+          </button>
           <button onClick={() => picker.current?.click()} title={t("add")} aria-label={t("add")}>
             <Icon name="plus" />
           </button>
@@ -257,7 +278,48 @@ export default function App() {
               {tag} ×
             </button>
           )}
-          {trashView && docs.length > 0 && (
+          {picked && (
+            <>
+              <span>{t("selected_n")(picked.size)}</span>
+              <button onClick={() => setPicked(new Set(picked.size === docs.length ? [] : docs.map((d) => d.id)))}>{t("all")}</button>
+              {trashView ? (
+                <button onClick={() => bulk(t("restore"), (id) => api.restoreDoc(id))} title={t("restore")} aria-label={t("restore")}>
+                  <Icon name="refresh" />
+                </button>
+              ) : (
+                <span className="iconsel" title={t("move")}>
+                  <Icon name="move" />
+                  <select
+                    aria-label={t("move")}
+                    value=""
+                    onChange={(e) => {
+                      if (e.target.value === "") return;
+                      const dir = e.target.value === "root" ? null : Number(e.target.value);
+                      bulk(t("move"), (id) => api.patchDoc(id, { move: true, directory_id: dir }));
+                    }}
+                  >
+                    <option value="">·</option>
+                    <option value="root">/</option>
+                    {flat.map(({ dir, depth }) => (
+                      <option key={dir.id} value={dir.id}>
+                        {"  ".repeat(depth)}
+                        {dir.name}
+                      </option>
+                    ))}
+                  </select>
+                </span>
+              )}
+              <button
+                className="danger"
+                onClick={() => bulk(t("selected_n")(picked.size), (id) => api.deleteDoc(id, trashView), true)}
+                title={trashView ? t("delete_forever") : t("del")}
+                aria-label={trashView ? t("delete_forever") : t("del")}
+              >
+                <Icon name="trash" />
+              </button>
+            </>
+          )}
+          {trashView && !picked && docs.length > 0 && (
             <button
               className="danger"
               onClick={async () => (await ask(t("empty_trash"))) && run(async () => (await api.emptyTrash(), loadDocs()))}
@@ -267,7 +329,7 @@ export default function App() {
               <Icon name="trash" /> {docs.length}
             </button>
           )}
-          {!searching && !trashView && (
+          {!searching && !trashView && !picked && (
             <>
                             {curDir && (
                 <>
@@ -300,13 +362,14 @@ export default function App() {
           {docs.map((d) => (
             <button
               key={d.id}
-              className="card"
-              onClick={() => press.clicked() && setOpen(d.id)}
+              className={picked?.has(d.id) ? "card picked" : "card"}
+              onClick={() => press.clicked() && (picked ? toggle(d.id) : setOpen(d.id))}
               {...press.bind((x, y) => setMenuDoc({ doc: d, x, y }))}
             >
               <img src={api.thumbUrl(d.id, d.rev)} alt="" loading="lazy" />
               <span className="title">{d.title}</span>
               {d.snippet && <span className="snippet">{d.snippet}</span>}
+              {picked && <span className="check">{picked.has(d.id) && <Icon name="check" size={16} />}</span>}
               {d.pages.length > 1 && <span className="pages-badge">{d.pages.length}</span>}
               {d.ocr_status === "pending" && <span className="badge">OCR</span>}
             </button>
@@ -335,6 +398,7 @@ export default function App() {
         <DocMenu
           target={menuDoc}
           trash={trashView}
+          onSelect={() => setPicked(new Set([menuDoc.doc.id]))}
           onRestore={() => run(async () => (await api.restoreDoc(menuDoc.doc.id), loadDocs()))}
           folders={flat.map(({ dir, depth }) => ({ id: dir.id, name: dir.name, depth }))}
           onClose={() => setMenuDoc(null)}

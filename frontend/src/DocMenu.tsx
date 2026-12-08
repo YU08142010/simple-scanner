@@ -17,6 +17,7 @@ type Props = {
   onDownload: () => void;
   onDelete: () => void;
   trash?: boolean;
+  onSelect: () => void;
   onRestore: () => void;
 };
 
@@ -53,6 +54,9 @@ export default function DocMenu(p: Props) {
             <button onClick={act(p.onRestore)}>
               <Icon name="refresh" size={18} /> {t("restore")}
             </button>
+            <button onClick={act(p.onSelect)}>
+              <Icon name="select" size={18} /> {t("select")}
+            </button>
             <button className="danger" onClick={act(p.onDelete)}>
               <Icon name="trash" size={18} /> {t("delete_forever")}
             </button>
@@ -63,6 +67,9 @@ export default function DocMenu(p: Props) {
             <button onClick={act(p.onDuplicate)}><Icon name="copy" size={18} /> {t("duplicate")}</button>
             <button onClick={act(p.onRename)}><Icon name="pencil" size={18} /> {t("rename")}</button>
             <button onClick={() => setMoving(true)}><Icon name="move" size={18} /> {t("move")}</button>
+            <button onClick={act(p.onSelect)}>
+              <Icon name="select" size={18} /> {t("select")}
+            </button>
             <button onClick={act(p.onDownload)}><Icon name="download" size={18} /> {t("download")}</button>
             <button className="danger" onClick={act(p.onDelete)}>
               <Icon name="trash" size={18} /> {t("del")}

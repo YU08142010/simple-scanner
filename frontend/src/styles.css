@@ -49,3 +49,22 @@ label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color:
 .editor polygon { fill: rgba(37, 99, 235, 0.15); stroke: #2563eb; stroke-width: 0.004; vector-effect: non-scaling-stroke; }
 .handle { position: absolute; width: 28px; height: 28px; margin: -14px 0 0 -14px; border-radius: 50%; background: rgba(37, 99, 235, 0.85); border: 3px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4); touch-action: none; cursor: grab; }
 button:disabled { opacity: 0.5; cursor: default; }
+
+button.primary { background: #111827; color: #fff; border-color: #111827; }
+label.row { flex-direction: row; align-items: center; gap: 8px; font-size: 15px; color: inherit; }
+label.row input { width: auto; }
+input[type="range"] { padding: 0; }
+
+.camera { position: fixed; inset: 0; background: #000; z-index: 20; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
+.stage { position: relative; background: #111; }
+.stage video { width: 100%; height: 100%; display: block; object-fit: fill; }
+.stage svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.stage polygon { fill: rgba(255, 255, 255, 0.12); stroke: #fff; stroke-width: 3; vector-effect: non-scaling-stroke; }
+.stage polygon.ok { stroke: #22c55e; fill: rgba(34, 197, 94, 0.18); }
+.camera .error { color: #fca5a5; }
+.progress { width: min(90%, 480px); height: 4px; background: #374151; border-radius: 2px; overflow: hidden; }
+.progress div { height: 100%; background: #22c55e; transition: width 0.2s linear; }
+.controls { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: min(94%, 520px); padding-bottom: env(safe-area-inset-bottom); }
+.controls select, .controls button { background: #1f2937; color: #fff; border-color: #374151; max-width: 40%; }
+.controls .shutter { width: 64px; height: 64px; border-radius: 50%; border: 4px solid #fff; background: #fff; padding: 0; outline: 3px solid #000; outline-offset: -7px; max-width: none; }
+.controls .shutter:disabled { opacity: 0.4; }

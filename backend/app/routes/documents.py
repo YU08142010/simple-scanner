@@ -73,9 +73,22 @@ def run_ocr(doc_id: int) -> None:
         db.close()
 
 
-def apply_scan(d: Document, corners: list[list[float]] | None) -> None:
+def _strength(saturation: float | None, contrast: float | None) -> tuple[float, float]:
+    return (
+        config.SATURATION_DEFAULT if saturation is None else saturation,
+        config.CONTRAST_DEFAULT if contrast is None else contrast,
+    )
+
+
+def apply_scan(
+    d: Document,
+    corners: list[list[float]] | None,
+    saturation: float | None = None,
+    contrast: float | None = None,
+) -> None:
     """原本から補正済み画像を作り直す(DBのコミットは呼び出し側)。"""
-    used, out = scan.process(str(config.STORAGE_DIR / d.file_path), corners)
+    sat, con = _strength(saturation, contrast)
+    used, out = scan.process(str(config.STORAGE_DIR / d.file_path), corners, sat, con)
     new_rel = storage.save_processed(d.file_path, out)
     storage.write_thumb(new_rel, d.thumb_path)
     d.processed_path = new_rel
@@ -84,7 +97,12 @@ def apply_scan(d: Document, corners: list[list[float]] | None) -> None:
     d.rev += 1
 
 
-def run_pipeline(doc_id: int) -> None:
+def run_pipeline(
+    doc_id: int,
+    corners: list[list[float]] | None = None,
+    saturation: float | None = None,
+    contrast: float | None = None,
+) -> None:
     """アップロード後の非同期処理: 自動クロップ・色補正 → OCR。"""
     db = SessionLocal()
     try:
@@ -92,7 +110,7 @@ def run_pipeline(doc_id: int) -> None:
         if not d:
             return
         try:
-            apply_scan(d, None)
+            apply_scan(d, corners, saturation, contrast)
         except Exception:
             d.scan_status = "failed"
         db.commit()
@@ -107,8 +125,15 @@ async def upload(
     file: UploadFile = File(...),
     directory_id: int | None = Form(None),
     title: str = Form(""),
+    corners: str | None = Form(None),
+    saturation: float | None = Form(None),
+    contrast: float | None = Form(None),
     db: Session = Depends(get_db),
 ):
+    try:
+        given = ScanIn(corners=json.loads(corners) if corners else None, saturation=saturation, contrast=contrast)
+    except (ValueError, TypeError):
+        raise HTTPException(422, "invalid scan parameters")
     if directory_id is not None:
         dr = db.get(Directory, directory_id)
         if not dr or dr.user_id != UID:
@@ -127,7 +152,7 @@ async def upload(
     )
     db.add(doc)
     db.commit()
-    background.add_task(run_pipeline, doc.id)
+    background.add_task(run_pipeline, doc.id, given.corners, given.saturation, given.contrast)
     return _out(doc)
 
 
@@ -190,7 +215,7 @@ def update_document(doc_id: int, body: DocumentPatch, db: Session = Depends(get_
 def rescan(doc_id: int, body: ScanIn, background: BackgroundTasks, db: Session = Depends(get_db)):
     d = _get(db, doc_id)
     try:
-        apply_scan(d, body.corners)
+        apply_scan(d, body.corners, body.saturation, body.contrast)
     except Exception:
         d.scan_status = "failed"
         db.commit()

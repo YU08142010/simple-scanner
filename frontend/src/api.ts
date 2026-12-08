@@ -1,3 +1,4 @@
+export type Strength = { saturation?: number; contrast?: number };
 export type Dir = { id: number; parent_id: number | null; name: string };
 export type Doc = {
   id: number;
@@ -53,18 +54,26 @@ export const api = {
     return req<Doc[]>(`/api/documents?${s}`);
   },
   doc: (id: number) => req<Doc>(`/api/documents/${id}`),
-  upload: (file: File, directory_id: number | null) => {
+  upload: (file: File, directory_id: number | null, o: Strength & { corners?: [number, number][] | null } = {}) => {
     const f = new FormData();
     f.append("file", file);
     if (directory_id != null) f.append("directory_id", String(directory_id));
+    if (o.corners) f.append("corners", JSON.stringify(o.corners));
+    if (o.saturation != null) f.append("saturation", String(o.saturation));
+    if (o.contrast != null) f.append("contrast", String(o.contrast));
     return req<Doc>("/api/documents", { method: "POST", body: f });
   },
   patchDoc: (id: number, body: Record<string, unknown>) =>
     req<Doc>(`/api/documents/${id}`, json("PATCH", body)),
   retryOcr: (id: number) => req<Doc>(`/api/documents/${id}/ocr`, { method: "POST" }),
   deleteDoc: (id: number) => req<void>(`/api/documents/${id}`, { method: "DELETE" }),
-  rescan: (id: number, corners: [number, number][] | null) =>
-    req<Doc>(`/api/documents/${id}/scan`, json("POST", { corners })),
+  rescan: (id: number, corners: [number, number][] | null, o: Strength = {}) =>
+    req<Doc>(`/api/documents/${id}/scan`, json("POST", { corners, ...o })),
+  detect: async (blob: Blob) => {
+    const f = new FormData();
+    f.append("file", blob, "frame.jpg");
+    return req<{ corners: [number, number][] | null; sharpness: number }>("/api/detect", { method: "POST", body: f });
+  },
   fileUrl: (id: number, o: { download?: boolean; original?: boolean; rev?: number } = {}) => {
     const s = new URLSearchParams();
     if (o.download) s.set("download", "true");

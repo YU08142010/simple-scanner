@@ -56,7 +56,7 @@
 - 画面には機能に必要な最小限のラベルだけを置く。説明文、キャッチコピー、ヒント、空状態の長い案内など、余計な文言は入れない
 
 - ボタンは文字ではなくアイコン(`frontend/src/Icon.tsx`)にし、`title` と `aria-label` に文言を入れる。アイコンを足すときは `Icon.tsx` にパスを足す
-- 削除などの確認はブラウザの `confirm` を使わず、サイト内の確認画面(`frontend/src/Confirm.tsx` の `ask()`)を使う
+- ブラウザ標準のダイアログ(`window.confirm` / `prompt` / `alert`)は使わない。確認は `frontend/src/Confirm.tsx` の `ask()`、文字の入力は `askText()` で、サイト内の画面を出す。エラーは画面内に表示する
 
 ## 開発ルール
 

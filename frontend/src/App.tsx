@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, Dir, Doc, VersionInfo } from "./api";
 import Camera from "./Camera";
 import Icon from "./Icon";
-import { ask, ConfirmHost } from "./Confirm";
+import { ask, askText, ConfirmHost } from "./Confirm";
 import DocMenu, { MenuTarget } from "./DocMenu";
 import { t, setLang } from "./i18n";
 import { COLORS, Color, Settings, loadSettings, saveSettings, strength } from "./settings";
@@ -148,14 +148,14 @@ export default function App() {
   };
 
   const newDir = async () => {
-    const name = window.prompt(t("name"));
+    const name = await askText(t("name"));
     if (!name) return;
     await run(() => api.createDir(name, cur));
     await loadDirs();
   };
   const renameDir = async () => {
     if (!curDir) return;
-    const name = window.prompt(t("name"), curDir.name);
+    const name = await askText(t("name"), curDir.name);
     if (!name || name === curDir.name) return;
     await run(() => api.renameDir(curDir.id, name));
     await loadDirs();
@@ -300,9 +300,9 @@ export default function App() {
           onClose={() => setMenuDoc(null)}
           onOpen={() => setOpen(menuDoc.doc.id)}
           onDuplicate={() => run(async () => (await api.duplicateDoc(menuDoc.doc.id), loadDocs()))}
-          onRename={() => {
-            const name = window.prompt(t("name"), menuDoc.doc.title);
-            if (name?.trim()) run(async () => (await api.patchDoc(menuDoc.doc.id, { title: name.trim() }), loadDocs()));
+          onRename={async () => {
+            const name = await askText(t("name"), menuDoc.doc.title);
+            if (name) run(async () => (await api.patchDoc(menuDoc.doc.id, { title: name }), loadDocs()));
           }}
           onMove={(dir) => run(async () => (await api.patchDoc(menuDoc.doc.id, { move: true, directory_id: dir }), loadDocs()))}
           onDownload={() => {

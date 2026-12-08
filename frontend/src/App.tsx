@@ -4,6 +4,8 @@ import Camera from "./Camera";
 import Icon from "./Icon";
 import { ask, askText, ConfirmHost } from "./Confirm";
 import DocMenu, { MenuTarget } from "./DocMenu";
+import FolderMenu, { FolderTarget } from "./FolderMenu";
+import { useLongPress } from "./press";
 import { t, setLang } from "./i18n";
 import { COLORS, Color, Settings, loadSettings, saveSettings, strength } from "./settings";
 
@@ -61,27 +63,8 @@ export default function App() {
   const [confirm, setConfirm] = useState<number | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const [menuDoc, setMenuDoc] = useState<MenuTarget | null>(null);
-  const press = useRef<{ timer: number; x: number; y: number; fired: boolean } | null>(null);
-
-  const cancelPress = () => {
-    if (press.current) clearTimeout(press.current.timer);
-  };
-  const startPress = (d: Doc, e: React.PointerEvent) => {
-    if (e.pointerType === "mouse") return;
-    const x = e.clientX;
-    const y = e.clientY;
-    cancelPress();
-    const st = { timer: 0, x, y, fired: false };
-    st.timer = window.setTimeout(() => {
-      st.fired = true;
-      setMenuDoc({ doc: d, x, y });
-    }, 500);
-    press.current = st;
-  };
-  const movePress = (e: React.PointerEvent) => {
-    const st = press.current;
-    if (st && Math.hypot(e.clientX - st.x, e.clientY - st.y) > 10) cancelPress();
-  };
+  const [menuDir, setMenuDir] = useState<FolderTarget | null>(null);
+  const press = useLongPress();
 
   const changeSettings = (v: Settings) => {
     setLang(v.lang);
@@ -147,29 +130,27 @@ export default function App() {
     await loadDocs();
   };
 
-  const newDir = async () => {
+  const newDir = async (parent: number | null) => {
     const name = await askText(t("name"));
     if (!name) return;
-    await run(() => api.createDir(name, cur));
+    await run(() => api.createDir(name, parent));
     await loadDirs();
   };
-  const renameDir = async () => {
-    if (!curDir) return;
-    const name = await askText(t("name"), curDir.name);
-    if (!name || name === curDir.name) return;
-    await run(() => api.renameDir(curDir.id, name));
+  const renameDir = async (dir: Dir) => {
+    const name = await askText(t("name"), dir.name);
+    if (!name || name === dir.name) return;
+    await run(() => api.renameDir(dir.id, name));
     await loadDirs();
   };
-  const moveDir = async (parent: number | null) => {
-    if (!curDir) return;
-    await run(() => api.moveDir(curDir.id, parent));
+  const moveDir = async (dir: Dir, parent: number | null) => {
+    await run(() => api.moveDir(dir.id, parent));
     await loadDirs();
   };
-  const deleteDir = async () => {
-    if (!curDir || !(await ask(t("delete_dir")(curDir.name)))) return;
-    const ok = await run(async () => (await api.deleteDir(curDir.id), true));
+  const deleteDir = async (dir: Dir) => {
+    if (!(await ask(t("delete_dir")(dir.name)))) return;
+    const ok = await run(async () => (await api.deleteDir(dir.id), true));
     if (ok) {
-      setCur(curDir.parent_id);
+      if (cur !== null && descendants(dirs, dir.id).has(cur)) setCur(dir.parent_id);
       await loadDirs();
     }
   };
@@ -186,8 +167,12 @@ export default function App() {
 
   return (
     <div className="app">
-      <aside className={menu ? "side open" : "side"}>
-        <button className={cur === null && !searching ? "node active" : "node"} onClick={() => select(null)}>
+      <aside className={menu ? "side open" : "side"} {...press.bind((x, y) => setMenuDir({ dir: null, x, y }))}>
+        <button
+          className={cur === null && !searching ? "node active" : "node"}
+          onClick={() => press.clicked() && select(null)}
+          {...press.bind((x, y) => setMenuDir({ dir: null, x, y }), true)}
+        >
           /
         </button>
         {flat.map(({ dir, depth }) => (
@@ -195,7 +180,8 @@ export default function App() {
             key={dir.id}
             className={cur === dir.id && !searching ? "node active" : "node"}
             style={{ paddingLeft: 12 + depth * 16 }}
-            onClick={() => select(dir.id)}
+            onClick={() => press.clicked() && select(dir.id)}
+            {...press.bind((x, y) => setMenuDir({ dir, x, y }), true)}
           >
             {dir.name}
           </button>
@@ -235,13 +221,12 @@ export default function App() {
           )}
           {!searching && (
             <>
-              <button onClick={newDir} title={t("new_folder")} aria-label={t("new_folder")}><Icon name="folderplus" /></button>
-              {curDir && (
+                            {curDir && (
                 <>
-                  <button onClick={renameDir} title={t("rename")} aria-label={t("rename")}><Icon name="pencil" /></button>
+                  <button onClick={() => renameDir(curDir)} title={t("rename")} aria-label={t("rename")}><Icon name="pencil" /></button>
                   <span className="iconsel" title={t("move")}>
                   <Icon name="move" />
-                  <select aria-label={t("move")} value="" onChange={(e) => e.target.value !== "" && moveDir(e.target.value === "root" ? null : Number(e.target.value))}>
+                  <select aria-label={t("move")} value="" onChange={(e) => e.target.value !== "" && moveDir(curDir, e.target.value === "root" ? null : Number(e.target.value))}>
                     <option value="">·</option>
                     {curDir.parent_id !== null && <option value="root">/</option>}
                     {flat
@@ -254,7 +239,7 @@ export default function App() {
                       ))}
                   </select>
                   </span>
-                  <button className="danger" onClick={deleteDir} title={t("del")} aria-label={t("del")}><Icon name="trash" /></button>
+                  <button className="danger" onClick={() => deleteDir(curDir)} title={t("del")} aria-label={t("del")}><Icon name="trash" /></button>
                 </>
               )}
             </>
@@ -268,20 +253,8 @@ export default function App() {
             <button
               key={d.id}
               className="card"
-              onClick={() => {
-                if (press.current?.fired) press.current.fired = false;
-                else setOpen(d.id);
-              }}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                cancelPress();
-                if (press.current) press.current.fired = false;
-                setMenuDoc({ doc: d, x: e.clientX, y: e.clientY });
-              }}
-              onPointerDown={(e) => startPress(d, e)}
-              onPointerMove={movePress}
-              onPointerUp={cancelPress}
-              onPointerCancel={cancelPress}
+              onClick={() => press.clicked() && setOpen(d.id)}
+              {...press.bind((x, y) => setMenuDoc({ doc: d, x, y }))}
             >
               <img src={api.thumbUrl(d.id, d.rev)} alt="" loading="lazy" />
               <span className="title">{d.title}</span>
@@ -292,6 +265,21 @@ export default function App() {
       </main>
 
       <ConfirmHost />
+
+      {menuDir && (
+        <FolderMenu
+          target={menuDir}
+          folders={flat
+            .filter(({ dir }) => menuDir.dir && !descendants(dirs, menuDir.dir.id).has(dir.id) && dir.id !== menuDir.dir.parent_id)
+            .map(({ dir, depth }) => ({ id: dir.id, name: dir.name, depth }))}
+          canRoot={menuDir.dir?.parent_id != null}
+          onClose={() => setMenuDir(null)}
+          onNew={() => newDir(menuDir.dir?.id ?? null)}
+          onRename={() => menuDir.dir && renameDir(menuDir.dir)}
+          onMove={(p) => menuDir.dir && moveDir(menuDir.dir, p)}
+          onDelete={() => menuDir.dir && deleteDir(menuDir.dir)}
+        />
+      )}
 
       {menuDoc && (
         <DocMenu

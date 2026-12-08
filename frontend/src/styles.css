@@ -92,3 +92,4 @@ button, .btn { display: inline-flex; align-items: center; justify-content: cente
 .iconsel { position: relative; display: inline-flex; align-items: center; justify-content: center; border: 1px solid #d1d5db; border-radius: 8px; padding: 8px 10px; background: #fff; }
 .iconsel select { position: absolute; inset: 0; opacity: 0; width: 100%; }
 .dialog form { display: flex; flex-direction: column; gap: 16px; }
+.side, .node, .card { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }

@@ -1,10 +1,11 @@
+import { t } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { Detection, Pt, detectWithCv, loadCv } from "./detect";
 import { Settings, strength } from "./settings";
 
 const TICK_MS = 200; // 検出の間隔
-const STABLE_MS = 1000; // 四隅が止まっているとみなして撮影するまでの時間
+const STABLE_MS = 700; // 四隅が止まっているとみなして撮影するまでの時間
 const MOVE_TOL = 0.015; // 「止まっている」とみなす四隅の動き(画像に対する割合)
 const FOCUS_RATIO = 0.85; // 直近の最高値に対して、ピントが合っているとみなす比率
 const REARM_GONE_MS = 800; // 紙が見えなくなってから、次の自動撮影を許可するまでの時間
@@ -142,7 +143,7 @@ export default function Camera(props: {
 
     (async () => {
       if (!navigator.mediaDevices?.getUserMedia) {
-        setError("カメラを使用できません");
+        setError(t("camera_error"));
         return;
       }
       try {
@@ -184,8 +185,8 @@ export default function Camera(props: {
         <div style={{ width: `${progress * 100}%` }} />
       </div>
       <div className="controls">
-        <button onClick={onClose}>閉じる</button>
-        <button className="shutter" disabled={busy} onClick={() => capture(st.current.last)} aria-label="撮影" />
+        <button onClick={onClose}>{t("close")}</button>
+        <button className="shutter" disabled={busy} onClick={() => capture(st.current.last)} aria-label={t("shutter")} />
         <select value={folder ?? ""} onChange={(e) => onFolder(e.target.value === "" ? null : Number(e.target.value))}>
           <option value="">/</option>
           {dirs.map(({ dir, depth }) => (

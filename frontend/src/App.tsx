@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, Dir, Doc, VersionInfo } from "./api";
 import Camera from "./Camera";
-import { Settings, loadSettings, saveSettings, strength } from "./settings";
+import { t, setLang } from "./i18n";
+import { COLORS, Color, Settings, loadSettings, saveSettings, strength } from "./settings";
 
 type Pt = [number, number];
 const FULL: Pt[] = [[0, 0], [1, 0], [1, 1], [0, 1]];
@@ -46,7 +47,11 @@ export default function App() {
   const [open, setOpen] = useState<number | null>(null);
   const [menu, setMenu] = useState(false);
   const [error, setError] = useState("");
-  const [settings, setSettings] = useState<Settings>(loadSettings);
+  const [settings, setSettings] = useState<Settings>(() => {
+    const v = loadSettings();
+    setLang(v.lang);
+    return v;
+  });
   const [showSettings, setShowSettings] = useState(false);
   const [camera, setCamera] = useState<{ armed: boolean } | null>(null);
   const [shootDir, setShootDir] = useState<number | null>(null);
@@ -54,6 +59,7 @@ export default function App() {
   const picker = useRef<HTMLInputElement>(null);
 
   const changeSettings = (v: Settings) => {
+    setLang(v.lang);
     setSettings(v);
     saveSettings(v);
   };
@@ -96,14 +102,14 @@ export default function App() {
   };
 
   const newDir = async () => {
-    const name = window.prompt("名前");
+    const name = window.prompt(t("name"));
     if (!name) return;
     await run(() => api.createDir(name, cur));
     await loadDirs();
   };
   const renameDir = async () => {
     if (!curDir) return;
-    const name = window.prompt("名前", curDir.name);
+    const name = window.prompt(t("name"), curDir.name);
     if (!name || name === curDir.name) return;
     await run(() => api.renameDir(curDir.id, name));
     await loadDirs();
@@ -114,7 +120,7 @@ export default function App() {
     await loadDirs();
   };
   const deleteDir = async () => {
-    if (!curDir || !window.confirm(`${curDir.name} を削除`)) return;
+    if (!curDir || !window.confirm(t("delete_dir")(curDir.name))) return;
     const ok = await run(async () => (await api.deleteDir(curDir.id), true));
     if (ok) {
       setCur(curDir.parent_id);
@@ -155,17 +161,17 @@ export default function App() {
           <button className="icon menu-btn" onClick={() => setMenu(!menu)}>
             ☰
           </button>
-          <input type="search" placeholder="検索" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input type="search" placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} />
           <button
             onClick={() => {
               setShootDir(cur);
               setCamera({ armed: true });
             }}
           >
-            撮影
+            {t("shoot")}
           </button>
-          <button onClick={() => picker.current?.click()}>追加</button>
-          <button onClick={() => setShowSettings(true)}>設定</button>
+          <button onClick={() => picker.current?.click()}>{t("add")}</button>
+          <button onClick={() => setShowSettings(true)}>{t("settings")}</button>
           <input ref={picker} type="file" accept="image/*" multiple hidden onChange={(e) => (onFiles(e.target.files), (e.target.value = ""))} />
         </header>
 
@@ -177,12 +183,12 @@ export default function App() {
           )}
           {!searching && (
             <>
-              <button onClick={newDir}>新規フォルダ</button>
+              <button onClick={newDir}>{t("new_folder")}</button>
               {curDir && (
                 <>
-                  <button onClick={renameDir}>名前変更</button>
+                  <button onClick={renameDir}>{t("rename")}</button>
                   <select value="" onChange={(e) => e.target.value !== "" && moveDir(e.target.value === "root" ? null : Number(e.target.value))}>
-                    <option value="">移動</option>
+                    <option value="">{t("move")}</option>
                     {curDir.parent_id !== null && <option value="root">/</option>}
                     {flat
                       .filter(({ dir }) => !blocked.has(dir.id) && dir.id !== curDir.parent_id)
@@ -194,7 +200,7 @@ export default function App() {
                       ))}
                   </select>
                   <button className="danger" onClick={deleteDir}>
-                    削除
+                    {t("del")}
                   </button>
                 </>
               )}
@@ -334,7 +340,7 @@ function Detail(props: {
   };
 
   const remove = async () => {
-    if (!confirm && !window.confirm("削除")) return;
+    if (!confirm && !window.confirm(t("del"))) return;
     await api.deleteDoc(id);
     onChanged();
     if (confirm) confirm.onDone();
@@ -351,20 +357,20 @@ function Detail(props: {
           {confirm ? (
             <>
               <button className="primary" onClick={confirm.onDone}>
-                保存
+                {t("save")}
               </button>
               <button className="danger" onClick={remove}>
-                破棄
+                {t("discard")}
               </button>
             </>
           ) : (
             <>
-              <button onClick={onClose}>閉じる</button>
+              <button onClick={onClose}>{t("close")}</button>
               <a className="btn" href={api.fileUrl(id, { download: true, original: showOrig })}>
-                ダウンロード
+                {t("download")}
               </a>
               <button className="danger" onClick={remove}>
-                削除
+                {t("del")}
               </button>
             </>
           )}
@@ -385,15 +391,15 @@ function Detail(props: {
               {doc.has_processed && (
                 <>
                   <button className={showOrig ? "" : "chip active"} onClick={() => setShowOrig(false)}>
-                    補正済み
+                    {t("processed")}
                   </button>
                   <button className={showOrig ? "chip active" : ""} onClick={() => setShowOrig(true)}>
-                    元画像
+                    {t("original")}
                   </button>
                 </>
               )}
               <button disabled={doc.scan_status === "pending"} onClick={() => setEditing(true)}>
-                切り取り
+                {t("crop")}
               </button>
             </div>
             <a href={api.fileUrl(id, { original: showOrig, rev: doc.rev })} target="_blank" rel="noreferrer">
@@ -402,11 +408,11 @@ function Detail(props: {
           </>
         )}
         <label>
-          タイトル
+          {t("title")}
           <input value={title} onChange={(e) => setTitle(e.target.value)} onBlur={() => title.trim() && title !== doc.title && save({ title })} />
         </label>
         <label>
-          日付
+          {t("date")}
           <input
             type="date"
             value={date}
@@ -417,7 +423,7 @@ function Detail(props: {
           />
         </label>
         <label>
-          タグ
+          {t("tags")}
           <input value={tags} onChange={(e) => setTags(e.target.value)} onBlur={() => save({ tags: tagList() })} />
         </label>
         <div className="chips">
@@ -428,7 +434,7 @@ function Detail(props: {
           ))}
         </div>
         <label>
-          フォルダ
+          {t("folder")}
           <select value={doc.directory_id ?? ""} onChange={(e) => save({ move: true, directory_id: e.target.value === "" ? null : Number(e.target.value) })}>
             <option value="">/</option>
             {dirs.map(({ dir, depth }) => (
@@ -442,7 +448,7 @@ function Detail(props: {
         <label>
           OCR
           {doc.ocr_status === "failed" && (
-            <button onClick={() => api.retryOcr(id).then(() => api.doc(id)).then(apply)}>再実行</button>
+            <button onClick={() => api.retryOcr(id).then(() => api.doc(id)).then(apply)}>{t("retry")}</button>
           )}
           <textarea readOnly value={doc.ocr_status === "pending" ? "…" : doc.ocr_text} rows={8} />
         </label>
@@ -476,16 +482,16 @@ function CornerEditor(props: {
     <>
       <div className="panel-head">
         <button disabled={props.busy} onClick={() => props.onApply(pts)}>
-          {props.busy ? "…" : "適用"}
+          {props.busy ? "…" : t("apply")}
         </button>
         <button disabled={props.busy} onClick={props.onAuto}>
-          自動
+          {t("auto")}
         </button>
         <button disabled={props.busy} onClick={() => setPts(FULL)}>
-          全体
+          {t("whole")}
         </button>
         <button disabled={props.busy} onClick={props.onCancel}>
-          キャンセル
+          {t("cancel")}
         </button>
       </div>
       <div className="editor" ref={box} onPointerMove={move} onPointerUp={() => (drag.current = null)} onPointerCancel={() => (drag.current = null)}>
@@ -554,30 +560,40 @@ function SettingsPanel(props: { value: Settings; onChange: (v: Settings) => void
     <div className="modal" onClick={onClose}>
       <div className="panel" onClick={(e) => e.stopPropagation()}>
         <div className="panel-head">
-          <button onClick={onClose}>閉じる</button>
+          <button onClick={onClose}>{t("close")}</button>
         </div>
         <label>
-          検出
+          {t("detect")}
           <select value={value.detect} onChange={(e) => set("detect", e.target.value as Settings["detect"])}>
-            <option value="server">サーバー</option>
-            <option value="device">端末</option>
+            <option value="server">{t("server")}</option>
+            <option value="device">{t("device")}</option>
           </select>
         </label>
         <label className="row">
           <input type="checkbox" checked={value.auto} onChange={(e) => set("auto", e.target.checked)} />
-          自動シャッター
+          {t("auto_shutter")}
         </label>
         <label className="row">
           <input type="checkbox" checked={value.continuous} onChange={(e) => set("continuous", e.target.checked)} />
-          連続撮影
+          {t("continuous")}
         </label>
+        <div className="field">
+          <span>{t("color")}</span>
+          <div className="seg">
+            {(Object.keys(COLORS) as Color[]).map((c) => (
+              <button key={c} className={value.color === c ? "on" : ""} onClick={() => set("color", c)}>
+                {t(c)}
+              </button>
+            ))}
+          </div>
+        </div>
         <label>
-          彩度 {value.saturation}
-          <input type="range" min={0} max={100} value={value.saturation} onChange={(e) => set("saturation", Number(e.target.value))} />
-        </label>
-        <label>
-          コントラスト {value.contrast}
-          <input type="range" min={0} max={100} value={value.contrast} onChange={(e) => set("contrast", Number(e.target.value))} />
+          {t("language")}
+          <select value={value.lang} onChange={(e) => set("lang", e.target.value as Settings["lang"])}>
+            <option value="auto">{t("lang_auto")}</option>
+            <option value="ja">日本語</option>
+            <option value="en">English</option>
+          </select>
         </label>
         <div className="version">
           <span>v{ver?.current ?? ""}</span>
@@ -586,7 +602,7 @@ function SettingsPanel(props: { value: Settings; onChange: (v: Settings) => void
           </button>
           {ver?.update_available && ver.can_update && (
             <button className="primary" onClick={startUpdate} disabled={updating}>
-              {updating ? "…" : `v${ver.latest} に更新`}
+              {updating ? "…" : t("update_to")(ver.latest ?? "")}
             </button>
           )}
           {ver?.update_available && !ver.can_update && <span>v{ver.latest}</span>}

@@ -3,9 +3,9 @@ import type { Lang } from "./i18n";
 export type Color = "soft" | "normal" | "vivid";
 
 export const COLORS: Record<Color, { saturation: number; contrast: number }> = {
-  soft: { saturation: 10, contrast: 15 },
-  normal: { saturation: 30, contrast: 35 },
-  vivid: { saturation: 60, contrast: 55 },
+  soft: { saturation: 0, contrast: 10 },
+  normal: { saturation: 15, contrast: 25 },
+  vivid: { saturation: 40, contrast: 45 },
 };
 
 export type Settings = {

@@ -221,6 +221,13 @@ export default function App() {
         onClick={(e) => e.target === e.currentTarget && press.clicked() && select(null)}
         {...press.bind((x, y) => setMenuDir({ dir: null, x, y }))}
       >
+        <button
+          className={cur === null && !searching && !trashView ? "node active" : "node"}
+          onClick={() => press.clicked() && select(null)}
+          {...press.bind((x, y) => setMenuDir({ dir: null, x, y }), true)}
+        >
+          /
+        </button>
         {flat.map(({ dir, depth }) => (
           <button
             key={dir.id}

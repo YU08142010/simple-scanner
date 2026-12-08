@@ -128,29 +128,48 @@ def warp(img: np.ndarray, corners: list[list[float]]) -> np.ndarray:
 
 
 def enhance(img: np.ndarray, saturation: float = 0.0, contrast: float = 0.0) -> np.ndarray:
-    """影・ムラ・色かぶりを除いて背景を白に揃える(カラーは維持)。
+    """影・ムラ・色かぶりを除いて紙を白に近づける。色相は変えず、自然に見えることを優先する。
     saturation: 彩度を上げる強さ(0〜1)。contrast: 文字や線を濃くする強さ(0〜1)。"""
     h, w = img.shape[:2]
     f = 0.25 if max(h, w) > 800 else 1.0
     small = cv2.resize(img, None, fx=f, fy=f, interpolation=cv2.INTER_AREA) if f != 1.0 else img
-    k = max(3, (min(small.shape[:2]) // 10) | 1)
-    se = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
-    bg = cv2.morphologyEx(small, cv2.MORPH_CLOSE, se)  # 暗い文字や線を消して背景だけにする
-    bg = cv2.GaussianBlur(bg, (0, 0), k / 2)
-    bg = cv2.resize(bg, (w, h), interpolation=cv2.INTER_LINEAR).astype(np.float32)
-    out = np.clip(img.astype(np.float32) / np.maximum(bg, 1.0) * 255.0, 0, 255)
+    img_f = img.astype(np.float32)
+
+    # 1. 影・ムラ: 紙の明るさだけから照明のムラを推定し、全チャンネルに同じ倍率をかける(色相を変えない)
+    #    文字・写真・濃い色の面は紙とみなさず、まわりの紙の明るさから補う(面のまわりが光るのを防ぐ)
+    lum = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    ref = float(np.percentile(lum, 90))
+    wgt = (lum >= 0.5 * ref).astype(np.float32)
+    sigma = max(2.0, min(lum.shape[:2]) / 8)
+
+    def smooth(sg: float) -> tuple[np.ndarray, np.ndarray]:
+        return cv2.GaussianBlur(lum * wgt, (0, 0), sg), cv2.GaussianBlur(wgt, (0, 0), sg)
+
+    num, den = smooth(sigma)
+    num2, den2 = smooth(sigma * 3)
+    bg = np.where(den > 0.05, num / np.maximum(den, 1e-6), np.where(den2 > 0.01, num2 / np.maximum(den2, 1e-6), ref))
+    gain = np.clip(ref / np.maximum(bg, 1.0), 1.0, 1.8)  # 暗い所を持ち上げすぎない
+    gain = cv2.resize(gain, (w, h), interpolation=cv2.INTER_LINEAR)[..., None]
+    out = img_f * gain
+
+    # 2. 色かぶり: 明るい部分(紙)の色が無彩色に近づくよう、チャンネルごとの倍率を求める(補正は9割まで)
     gray = out.mean(axis=2)
-    lo = float(np.percentile(gray, 1))
-    out = np.clip((out - lo) * 255.0 / max(255.0 - lo, 1.0), 0, 255).astype(np.uint8)
+    paper = gray >= np.percentile(gray, 60)
+    mean = np.median(out[paper], axis=0) if paper.any() else np.median(out.reshape(-1, 3), axis=0)
+    wb = (mean.max() / np.maximum(mean, 1.0)) ** 0.9
+    out = out * wb
+    out = out * (250.0 / max(float(np.median(out.mean(axis=2)[paper])), 1.0))  # 紙をほぼ白にする
+    out = np.clip(out, 0, 255).astype(np.uint8)
+
     contrast = min(max(contrast, 0.0), 1.0)
     saturation = min(max(saturation, 0.0), 1.0)
-    if contrast > 0:  # 白(255)は保ったまま暗い部分を締める
-        gamma = 1.0 + contrast * 1.2
+    if contrast > 0:  # 白(255)は保ったまま暗い部分を少し締める
+        gamma = 1.0 + contrast * 0.8
         lut = (255.0 * (np.arange(256) / 255.0) ** gamma).astype(np.uint8)
         out = cv2.LUT(out, lut)
     if saturation > 0:
         hsv = cv2.cvtColor(out, cv2.COLOR_BGR2HSV).astype(np.float32)
-        hsv[..., 1] = np.clip(hsv[..., 1] * (1.0 + saturation * 1.5), 0, 255)
+        hsv[..., 1] = np.clip(hsv[..., 1] * (1.0 + saturation * 0.8), 0, 255)
         out = cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2BGR)
     return out
 

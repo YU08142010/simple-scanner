@@ -1,0 +1,106 @@
+"""書類画像の自動クロップ(用紙の四隅検出と透視変換)と色味補正。
+
+角の座標は画像サイズに対する割合(0〜1)で、左上・右上・右下・左下の順。
+"""
+import cv2
+import numpy as np
+from PIL import Image, ImageOps
+
+FULL = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+MAX_SIDE = 3500
+
+
+def load_bgr(path: str) -> np.ndarray:
+    with Image.open(path) as im:
+        im = ImageOps.exif_transpose(im).convert("RGB")
+        return cv2.cvtColor(np.array(im), cv2.COLOR_RGB2BGR)
+
+
+def order_points(pts: np.ndarray) -> np.ndarray:
+    pts = np.asarray(pts, dtype=np.float32).reshape(4, 2)
+    s = pts.sum(axis=1)
+    d = np.diff(pts, axis=1).ravel()
+    return np.array([pts[np.argmin(s)], pts[np.argmin(d)], pts[np.argmax(s)], pts[np.argmax(d)]], dtype=np.float32)
+
+
+def _quad_from_mask(mask: np.ndarray, min_area: float, max_area: float) -> np.ndarray | None:
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    for c in sorted(contours, key=cv2.contourArea, reverse=True)[:5]:
+        area = cv2.contourArea(c)
+        if area < min_area:
+            break
+        if area > max_area:
+            continue
+        hull = cv2.convexHull(c)
+        peri = cv2.arcLength(hull, True)
+        for eps in (0.02, 0.03, 0.05, 0.08):
+            approx = cv2.approxPolyDP(hull, eps * peri, True)
+            if len(approx) == 4:
+                return approx.reshape(4, 2)
+    return None
+
+
+def detect_corners(img: np.ndarray) -> list[list[float]] | None:
+    """用紙の四隅を検出する。見つからなければ None。"""
+    h, w = img.shape[:2]
+    scale = 800 / max(h, w) if max(h, w) > 800 else 1.0
+    small = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale != 1.0 else img
+    sh, sw = small.shape[:2]
+    total = float(sh * sw)
+    gray = cv2.GaussianBlur(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), (7, 7), 0)
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
+
+    masks = []
+    _, otsu = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    masks.append(cv2.morphologyEx(otsu, cv2.MORPH_OPEN, kernel, iterations=2))
+    edges = cv2.Canny(gray, 40, 120)
+    edges = cv2.morphologyEx(cv2.dilate(edges, kernel, iterations=2), cv2.MORPH_CLOSE, kernel, iterations=3)
+    # 閉じた輪郭の内側を塗りつぶす
+    filled = edges.copy()
+    cnts, _ = cv2.findContours(edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    cv2.drawContours(filled, cnts, -1, 255, thickness=cv2.FILLED)
+    masks.append(filled)
+
+    for m in masks:
+        quad = _quad_from_mask(m, 0.15 * total, 0.985 * total)
+        if quad is not None:
+            q = order_points(quad) / np.array([sw, sh], dtype=np.float32)
+            return np.clip(q, 0, 1).round(4).tolist()
+    return None
+
+
+def warp(img: np.ndarray, corners: list[list[float]]) -> np.ndarray:
+    h, w = img.shape[:2]
+    src = order_points(np.array(corners, dtype=np.float32) * np.array([w, h], dtype=np.float32))
+    tl, tr, br, bl = src
+    out_w = max(np.linalg.norm(tr - tl), np.linalg.norm(br - bl))
+    out_h = max(np.linalg.norm(bl - tl), np.linalg.norm(br - tr))
+    k = min(1.0, MAX_SIDE / max(out_w, out_h, 1))
+    out_w, out_h = max(2, int(round(out_w * k))), max(2, int(round(out_h * k)))
+    dst = np.array([[0, 0], [out_w - 1, 0], [out_w - 1, out_h - 1], [0, out_h - 1]], dtype=np.float32)
+    m = cv2.getPerspectiveTransform(src, dst)
+    return cv2.warpPerspective(img, m, (out_w, out_h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+
+
+def enhance(img: np.ndarray) -> np.ndarray:
+    """影・ムラ・色かぶりを除いて背景を白に揃える(カラーは維持)。"""
+    h, w = img.shape[:2]
+    f = 0.25 if max(h, w) > 800 else 1.0
+    small = cv2.resize(img, None, fx=f, fy=f, interpolation=cv2.INTER_AREA) if f != 1.0 else img
+    k = max(3, (min(small.shape[:2]) // 10) | 1)
+    se = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+    bg = cv2.morphologyEx(small, cv2.MORPH_CLOSE, se)  # 暗い文字や線を消して背景だけにする
+    bg = cv2.GaussianBlur(bg, (0, 0), k / 2)
+    bg = cv2.resize(bg, (w, h), interpolation=cv2.INTER_LINEAR).astype(np.float32)
+    out = np.clip(img.astype(np.float32) / np.maximum(bg, 1.0) * 255.0, 0, 255)
+    gray = out.mean(axis=2)
+    lo = float(np.percentile(gray, 1))
+    out = np.clip((out - lo) * 255.0 / max(255.0 - lo, 1.0), 0, 255)
+    return out.astype(np.uint8)
+
+
+def process(path: str, corners: list[list[float]] | None) -> tuple[list[list[float]], np.ndarray]:
+    """corners が None なら自動検出(失敗時は画像全体)。(使った角, 補正済み画像) を返す。"""
+    img = load_bgr(path)
+    used = corners or detect_corners(img) or [list(p) for p in FULL]
+    return used, enhance(warp(img, used))

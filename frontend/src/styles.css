@@ -42,3 +42,10 @@ label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color:
   .side { position: fixed; inset: 0 auto 0 0; background: #fff; z-index: 5; transform: translateX(-100%); transition: transform 0.15s; width: 260px; }
   .side.open { transform: none; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.4); }
 }
+
+.editor { position: relative; touch-action: none; user-select: none; -webkit-user-select: none; }
+.editor img { display: block; pointer-events: none; }
+.editor svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.editor polygon { fill: rgba(37, 99, 235, 0.15); stroke: #2563eb; stroke-width: 0.004; vector-effect: non-scaling-stroke; }
+.handle { position: absolute; width: 28px; height: 28px; margin: -14px 0 0 -14px; border-radius: 50%; background: rgba(37, 99, 235, 0.85); border: 3px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4); touch-action: none; cursor: grab; }
+button:disabled { opacity: 0.5; cursor: default; }

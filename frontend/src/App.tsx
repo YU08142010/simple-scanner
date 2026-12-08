@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, Dir, Doc } from "./api";
 
+type Pt = [number, number];
+const FULL: Pt[] = [[0, 0], [1, 0], [1, 1], [0, 1]];
+
 type Flat = { dir: Dir; depth: number };
 
 function flatten(dirs: Dir[]): Flat[] {
@@ -186,7 +189,7 @@ export default function App() {
         <div className="grid">
           {docs.map((d) => (
             <button key={d.id} className="card" onClick={() => setOpen(d.id)}>
-              <img src={api.thumbUrl(d.id)} alt="" loading="lazy" />
+              <img src={api.thumbUrl(d.id, d.rev)} alt="" loading="lazy" />
               <span className="title">{d.title}</span>
               {d.ocr_status === "pending" && <span className="badge">OCR</span>}
             </button>
@@ -224,6 +227,9 @@ function Detail(props: {
   const [tags, setTags] = useState("");
   const [date, setDate] = useState("");
   const [error, setError] = useState("");
+  const [showOrig, setShowOrig] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
 
   const apply = (d: Doc) => {
     setDoc(d);
@@ -238,7 +244,7 @@ function Detail(props: {
 
   useEffect(() => {
     if (doc?.ocr_status !== "pending") return;
-    const t = setInterval(() => api.doc(id).then((d) => setDoc((o) => (o ? { ...o, ocr_text: d.ocr_text, ocr_status: d.ocr_status } : d))), 3000);
+    const t = setInterval(() => api.doc(id).then(setDoc), 3000);
     return () => clearInterval(t);
   }, [doc?.ocr_status, id]);
 
@@ -249,6 +255,21 @@ function Detail(props: {
       onChanged();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const rescan = async (corners: Pt[] | null) => {
+    try {
+      setError("");
+      setBusy(true);
+      setDoc(await api.rescan(id, corners));
+      setShowOrig(false);
+      setEditing(false);
+      onChanged();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -267,7 +288,7 @@ function Detail(props: {
       <div className="panel" onClick={(e) => e.stopPropagation()}>
         <div className="panel-head">
           <button onClick={onClose}>閉じる</button>
-          <a className="btn" href={api.fileUrl(id, true)}>
+          <a className="btn" href={api.fileUrl(id, { download: true, original: showOrig })}>
             ダウンロード
           </a>
           <button className="danger" onClick={remove}>
@@ -275,9 +296,35 @@ function Detail(props: {
           </button>
         </div>
         {error && <div className="error">{error}</div>}
-        <a href={api.fileUrl(id)} target="_blank" rel="noreferrer">
-          <img className="full" src={api.fileUrl(id)} alt="" />
-        </a>
+        {editing ? (
+          <CornerEditor
+            src={api.fileUrl(id, { original: true, rev: doc.rev })}
+            initial={doc.corners ?? FULL}
+            busy={busy}
+            onApply={rescan}
+            onAuto={() => rescan(null)}
+            onCancel={() => setEditing(false)}
+          />
+        ) : (
+          <>
+            <div className="panel-head">
+              {doc.has_processed && (
+                <>
+                  <button className={showOrig ? "" : "chip active"} onClick={() => setShowOrig(false)}>
+                    補正済み
+                  </button>
+                  <button className={showOrig ? "chip active" : ""} onClick={() => setShowOrig(true)}>
+                    元画像
+                  </button>
+                </>
+              )}
+              <button onClick={() => setEditing(true)}>切り取り</button>
+            </div>
+            <a href={api.fileUrl(id, { original: showOrig, rev: doc.rev })} target="_blank" rel="noreferrer">
+              <img className="full" src={api.fileUrl(id, { original: showOrig, rev: doc.rev })} alt="" />
+            </a>
+          </>
+        )}
         <label>
           タイトル
           <input value={title} onChange={(e) => setTitle(e.target.value)} onBlur={() => title.trim() && title !== doc.title && save({ title })} />
@@ -325,5 +372,63 @@ function Detail(props: {
         </label>
       </div>
     </div>
+  );
+}
+
+function CornerEditor(props: {
+  src: string;
+  initial: Pt[];
+  busy: boolean;
+  onApply: (c: Pt[]) => void;
+  onAuto: () => void;
+  onCancel: () => void;
+}) {
+  const [pts, setPts] = useState<Pt[]>(props.initial);
+  const box = useRef<HTMLDivElement>(null);
+  const drag = useRef<number | null>(null);
+
+  const move = (e: React.PointerEvent) => {
+    if (drag.current === null || !box.current) return;
+    const r = box.current.getBoundingClientRect();
+    const x = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+    const y = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
+    const i = drag.current;
+    setPts((p) => p.map((q, k) => (k === i ? ([x, y] as Pt) : q)));
+  };
+
+  return (
+    <>
+      <div className="panel-head">
+        <button disabled={props.busy} onClick={() => props.onApply(pts)}>
+          {props.busy ? "…" : "適用"}
+        </button>
+        <button disabled={props.busy} onClick={props.onAuto}>
+          自動
+        </button>
+        <button disabled={props.busy} onClick={() => setPts(FULL)}>
+          全体
+        </button>
+        <button disabled={props.busy} onClick={props.onCancel}>
+          キャンセル
+        </button>
+      </div>
+      <div className="editor" ref={box} onPointerMove={move} onPointerUp={() => (drag.current = null)} onPointerCancel={() => (drag.current = null)}>
+        <img className="full" src={props.src} alt="" draggable={false} />
+        <svg viewBox="0 0 1 1" preserveAspectRatio="none">
+          <polygon points={pts.map((p) => p.join(",")).join(" ")} />
+        </svg>
+        {pts.map((p, i) => (
+          <div
+            key={i}
+            className="handle"
+            style={{ left: `${p[0] * 100}%`, top: `${p[1] * 100}%` }}
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              drag.current = i;
+            }}
+          />
+        ))}
+      </div>
+    </>
   );
 }

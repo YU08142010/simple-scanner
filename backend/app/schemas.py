@@ -1,6 +1,6 @@
 from datetime import date, datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 
 
 class DirectoryIn(BaseModel):
@@ -39,5 +39,22 @@ class DocumentOut(BaseModel):
     doc_date: date | None
     original_name: str
     ocr_status: str
+    scan_status: str
+    has_processed: bool
+    corners: list[list[float]] | None
+    rev: int
     created_at: datetime
     ocr_text: str = ""
+
+
+class ScanIn(BaseModel):
+    corners: list[list[float]] | None = None  # None なら自動検出
+
+    @field_validator("corners")
+    @classmethod
+    def _check(cls, v):
+        if v is None:
+            return v
+        if len(v) != 4 or any(len(p) != 2 or not all(0.0 <= x <= 1.0 for x in p) for p in v):
+            raise ValueError("corners must be 4 points within 0..1")
+        return v

@@ -17,6 +17,14 @@ const P: Record<string, string> = {
   image: "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M9 9h.01",
   frame: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
   menu: "M4 7h16M4 12h16M4 17h16",
+  page: "M7 3h7l4 4v14H7zM14 3v4h4",
+  pages: "M9 3h6l4 4v11H9zM15 3v4h4M5 7v14h10",
+  cloudoff: "M4 4l16 16M8 8a5 5 0 0 0-1 9h10M17 17a4 4 0 0 0 .5-7.9A6 6 0 0 0 11 6",
+  select: "M5 5h14v14H5zM8.5 12l2.5 2.5 4.5-5",
+  up: "M12 19V5M6 11l6-6 6 6",
+  down: "M12 5v14M6 13l6 6 6-6",
+  rotl: "M4 6v5h5M4 11a8 8 0 1 1 2 6",
+  rotr: "M20 6v5h-5M20 11a8 8 0 1 0-2 6",
   back: "M15 5l-7 7 7 7",
 };
 

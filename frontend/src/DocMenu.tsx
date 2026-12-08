@@ -16,6 +16,8 @@ type Props = {
   onMove: (dir: number | null) => void;
   onDownload: () => void;
   onDelete: () => void;
+  trash?: boolean;
+  onRestore: () => void;
 };
 
 export default function DocMenu(p: Props) {
@@ -45,6 +47,15 @@ export default function DocMenu(p: Props) {
                 {f.name}
               </button>
             ))}
+          </>
+        ) : p.trash ? (
+          <>
+            <button onClick={act(p.onRestore)}>
+              <Icon name="refresh" size={18} /> {t("restore")}
+            </button>
+            <button className="danger" onClick={act(p.onDelete)}>
+              <Icon name="trash" size={18} /> {t("delete_forever")}
+            </button>
           </>
         ) : (
           <>

@@ -2,10 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, Dir, Doc, VersionInfo } from "./api";
 import Camera from "./Camera";
 import Icon from "./Icon";
-import { ask, askText, ConfirmHost } from "./Confirm";
+import { ask, askChoice, askText, ConfirmHost } from "./Confirm";
 import DocMenu, { MenuTarget } from "./DocMenu";
 import FolderMenu, { FolderTarget } from "./FolderMenu";
 import { useLongPress } from "./press";
+import { flush, onQueueChange, submit } from "./queue";
 import { t, setLang } from "./i18n";
 import { COLORS, Color, Settings, loadSettings, saveSettings, strength } from "./settings";
 
@@ -58,7 +59,10 @@ export default function App() {
     return v;
   });
   const [showSettings, setShowSettings] = useState(false);
-  const [camera, setCamera] = useState<{ armed: boolean } | null>(null);
+  const [camera, setCamera] = useState<{ armed: boolean; mode: "single" | "multi"; docId?: number } | null>(null);
+  const [trashView, setTrashView] = useState(false);
+  const [queued, setQueued] = useState(0);
+  const [confirmMode, setConfirmMode] = useState<"single" | "multi">("single");
   const [shootDir, setShootDir] = useState<number | null>(null);
   const [confirm, setConfirm] = useState<number | null>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -86,8 +90,8 @@ export default function App() {
 
   const loadDirs = useCallback(() => run(async () => setDirs(await api.dirs())), [run]);
   const loadDocs = useCallback(
-    () => run(async () => setDocs(await api.docs({ directory_id: cur, q, tag }))),
-    [run, cur, q, tag],
+    () => run(async () => setDocs(await api.docs({ directory_id: cur, q, tag, trash: trashView }))),
+    [run, cur, q, tag, trashView],
   );
 
   useEffect(() => void loadDirs(), [loadDirs]);
@@ -124,10 +128,36 @@ export default function App() {
     };
   }, []);
 
+  // 通信できないときに溜めた画像を、つながったら送る
+  useEffect(() => {
+    const off = onQueueChange(setQueued);
+    const go = () => flush().then((n) => n > 0 && reload.current());
+    go();
+    window.addEventListener("online", go);
+    const t = setInterval(go, 30000);
+    return () => {
+      off();
+      window.removeEventListener("online", go);
+      clearInterval(t);
+    };
+  }, []);
+
   const onFiles = async (files: FileList | null) => {
     if (!files) return;
-    for (const f of Array.from(files)) await run(() => api.upload(f, cur, strength(settings)));
+    for (const f of Array.from(files)) {
+      await run(() => submit({ file: f, name: f.name, directory_id: cur, group: null, docId: null, ...strength(settings) }));
+    }
     await loadDocs();
+  };
+
+  const startShoot = async () => {
+    const pick = await askChoice([
+      { icon: "page", label: t("one_page") },
+      { icon: "pages", label: t("multi_page") },
+    ]);
+    if (pick === null) return;
+    setShootDir(cur);
+    setCamera({ armed: true, mode: pick === 0 ? "single" : "multi" });
   };
 
   const newDir = async (parent: number | null) => {
@@ -156,6 +186,7 @@ export default function App() {
   };
 
   const select = (id: number | null) => {
+    setTrashView(false);
     setCur(id);
     setQ("");
     setTag("");
@@ -175,7 +206,7 @@ export default function App() {
         {flat.map(({ dir, depth }) => (
           <button
             key={dir.id}
-            className={cur === dir.id && !searching ? "node active" : "node"}
+            className={cur === dir.id && !searching && !trashView ? "node active" : "node"}
             style={{ paddingLeft: 12 + depth * 16 }}
             onClick={() => press.clicked() && select(dir.id)}
             {...press.bind((x, y) => setMenuDir({ dir, x, y }), true)}
@@ -183,6 +214,14 @@ export default function App() {
             {dir.name}
           </button>
         ))}
+        <button
+          className={trashView ? "node trash active" : "node trash"}
+          onClick={() => (setTrashView(true), setQ(""), setTag(""), setMenu(false))}
+          title={t("trash")}
+          aria-label={t("trash")}
+        >
+          <Icon name="trash" size={18} />
+        </button>
       </aside>
 
       <main>
@@ -192,10 +231,7 @@ export default function App() {
           </button>
           <input type="search" placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} />
           <button
-            onClick={() => {
-              setShootDir(cur);
-              setCamera({ armed: true });
-            }}
+            onClick={startShoot}
             title={t("shoot")}
             aria-label={t("shoot")}
           >
@@ -204,6 +240,11 @@ export default function App() {
           <button onClick={() => picker.current?.click()} title={t("add")} aria-label={t("add")}>
             <Icon name="plus" />
           </button>
+          {queued > 0 && (
+            <button onClick={() => flush().then(() => reload.current())} title={t("offline_n")(queued)} aria-label={t("offline_n")(queued)}>
+              <Icon name="cloudoff" /> {queued}
+            </button>
+          )}
           <button onClick={() => setShowSettings(true)} title={t("settings")} aria-label={t("settings")}>
             <Icon name="gear" />
           </button>
@@ -216,7 +257,17 @@ export default function App() {
               {tag} ×
             </button>
           )}
-          {!searching && (
+          {trashView && docs.length > 0 && (
+            <button
+              className="danger"
+              onClick={async () => (await ask(t("empty_trash"))) && run(async () => (await api.emptyTrash(), loadDocs()))}
+              title={t("empty_trash")}
+              aria-label={t("empty_trash")}
+            >
+              <Icon name="trash" /> {docs.length}
+            </button>
+          )}
+          {!searching && !trashView && (
             <>
                             {curDir && (
                 <>
@@ -255,6 +306,8 @@ export default function App() {
             >
               <img src={api.thumbUrl(d.id, d.rev)} alt="" loading="lazy" />
               <span className="title">{d.title}</span>
+              {d.snippet && <span className="snippet">{d.snippet}</span>}
+              {d.pages.length > 1 && <span className="pages-badge">{d.pages.length}</span>}
               {d.ocr_status === "pending" && <span className="badge">OCR</span>}
             </button>
           ))}
@@ -281,6 +334,8 @@ export default function App() {
       {menuDoc && (
         <DocMenu
           target={menuDoc}
+          trash={trashView}
+          onRestore={() => run(async () => (await api.restoreDoc(menuDoc.doc.id), loadDocs()))}
           folders={flat.map(({ dir, depth }) => ({ id: dir.id, name: dir.name, depth }))}
           onClose={() => setMenuDoc(null)}
           onOpen={() => setOpen(menuDoc.doc.id)}
@@ -296,7 +351,7 @@ export default function App() {
             a.click();
           }}
           onDelete={() => {
-            ask(menuDoc.doc.title).then((ok) => { if (ok) run(async () => (await api.deleteDoc(menuDoc.doc.id), loadDocs(), loadDirs())); });
+            ask(menuDoc.doc.title).then((ok) => { if (ok) run(async () => (await api.deleteDoc(menuDoc.doc.id, trashView), loadDocs(), loadDirs())); });
           }}
         />
       )}
@@ -309,14 +364,19 @@ export default function App() {
           dirs={flat}
           folder={shootDir}
           armed={camera.armed}
+          mode={camera.mode}
+          docId={camera.docId}
           onFolder={setShootDir}
           onClose={() => {
             setCamera(null);
             loadDocs();
           }}
           onCaptured={(id) => {
+            const add = camera.docId !== undefined;
+            setConfirmMode(camera.mode);
             setCamera(null);
-            setConfirm(id);
+            if (add) setOpen(id);
+            else setConfirm(id);
           }}
         />
       )}
@@ -331,12 +391,13 @@ export default function App() {
               setConfirm(null);
               loadDocs();
               loadDirs();
-              if (settings.continuous) setCamera({ armed: false });
+              if (settings.continuous && confirmMode === "single") setCamera({ armed: false, mode: "single" });
             },
           }}
           onClose={() => {}}
           onChanged={loadDocs}
           onTag={() => {}}
+          onAddPage={() => (setShootDir(docs.find((d) => d.id === confirm)?.directory_id ?? cur), setCamera({ armed: true, mode: "multi", docId: confirm }), setConfirm(null))}
         />
       )}
 
@@ -352,6 +413,7 @@ export default function App() {
             setQ("");
             setOpen(null);
           }}
+          onAddPage={() => (setShootDir(docs.find((d) => d.id === open)?.directory_id ?? cur), setCamera({ armed: true, mode: "multi", docId: open }), setOpen(null))}
         />
       )}
     </div>
@@ -366,15 +428,16 @@ function Detail(props: {
   onClose: () => void;
   onChanged: () => void;
   onTag: (t: string) => void;
+  onAddPage: () => void;
 }) {
-  const { id, dirs, settings, confirm, onClose, onChanged, onTag } = props;
+  const { id, dirs, settings, confirm, onClose, onChanged, onTag, onAddPage } = props;
   const [doc, setDoc] = useState<Doc | null>(null);
   const [title, setTitle] = useState("");
   const [tags, setTags] = useState("");
   const [date, setDate] = useState("");
   const [error, setError] = useState("");
   const [showOrig, setShowOrig] = useState(false);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState<number | null>(null); // 切り取り中のページID
   const [busy, setBusy] = useState(false);
 
   const apply = (d: Doc) => {
@@ -388,40 +451,60 @@ function Detail(props: {
     api.doc(id).then(apply).catch((e) => setError(String(e.message ?? e)));
   }, [id]);
 
+  const working = doc?.ocr_status === "pending" || doc?.scan_status === "pending";
   useEffect(() => {
-    if (doc?.ocr_status !== "pending") return;
+    if (!working) return;
     const t = setInterval(() => api.doc(id).then(setDoc), 3000);
     return () => clearInterval(t);
-  }, [doc?.ocr_status, id]);
+  }, [working, id]);
 
-  const save = async (body: Record<string, unknown>) => {
+  const attempt = async <T,>(fn: () => Promise<T>) => {
     try {
       setError("");
-      apply(await api.patchDoc(id, body));
-      onChanged();
+      return await fn();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
   };
 
-  const rescan = async (corners: Pt[] | null) => {
-    try {
-      setError("");
-      setBusy(true);
-      setDoc(await api.rescan(id, corners, strength(settings)));
-      setShowOrig(false);
-      setEditing(false);
+  const save = async (body: Record<string, unknown>) => {
+    const d = await attempt(() => api.patchDoc(id, body));
+    if (d) {
+      apply(d);
       onChanged();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
     }
+  };
+
+  const pageOp = async (fn: () => Promise<Doc>) => {
+    const d = await attempt(fn);
+    if (d) {
+      setDoc(d);
+      onChanged();
+    }
+  };
+
+  const rescan = async (pid: number, corners: Pt[] | null) => {
+    setBusy(true);
+    const d = await attempt(() => api.rescanPage(id, pid, corners, strength(settings)));
+    setBusy(false);
+    if (d) {
+      setDoc(d);
+      setShowOrig(false);
+      setEditing(null);
+      onChanged();
+    }
+  };
+
+  const move = (i: number, by: number) => {
+    if (!doc) return;
+    const ids = doc.pages.map((p) => p.id);
+    [ids[i], ids[i + by]] = [ids[i + by], ids[i]];
+    pageOp(() => api.reorderPages(id, ids));
   };
 
   const remove = async () => {
     if (!confirm && !(await ask(doc?.title ?? t("del")))) return;
-    await api.deleteDoc(id);
+    await api.deleteDoc(id, !!confirm); // 確認画面の「破棄」はゴミ箱に残さない
     onChanged();
     if (confirm) confirm.onDone();
     else onClose();
@@ -429,6 +512,13 @@ function Detail(props: {
 
   if (!doc) return null;
   const tagList = () => tags.split(",").map((t) => t.trim()).filter(Boolean);
+  const many = doc.pages.length > 1;
+  const editPage = doc.pages.find((p) => p.id === editing);
+  const ib = (name: string, label: string, onClick: () => void, o: { disabled?: boolean; danger?: boolean } = {}) => (
+    <button className={o.danger ? "danger" : ""} disabled={o.disabled} onClick={onClick} title={label} aria-label={label}>
+      <Icon name={name} />
+    </button>
+  );
 
   return (
     <div className="modal" onClick={confirm ? undefined : onClose}>
@@ -437,52 +527,70 @@ function Detail(props: {
           {confirm ? (
             <>
               <button className="primary" onClick={confirm.onDone} title={t("save")} aria-label={t("save")}><Icon name="check" /></button>
+              {ib("camera", t("add_page"), onAddPage)}
               <button className="danger" onClick={remove} title={t("discard")} aria-label={t("discard")}><Icon name="trash" /></button>
             </>
           ) : (
             <>
-              <button onClick={onClose} title={t("close")} aria-label={t("close")}><Icon name="x" /></button>
-              <a className="btn" href={api.fileUrl(id, { download: true, original: showOrig })} title={t("download")} aria-label={t("download")}><Icon name="download" /></a>
+              {ib("x", t("close"), onClose)}
+              {ib("camera", t("add_page"), onAddPage)}
+              <a className="btn" href={api.pdfUrl(id)} title={t("pdf")} aria-label={t("pdf")}><Icon name="pages" /></a>
               <button className="danger" onClick={remove} title={t("del")} aria-label={t("del")}><Icon name="trash" /></button>
             </>
           )}
         </div>
         {error && <div className="error">{error}</div>}
-        {editing ? (
+        {editPage ? (
           <CornerEditor
-            src={api.fileUrl(id, { original: true, rev: doc.rev })}
-            initial={doc.corners ?? FULL}
+            src={api.pageFileUrl(id, editPage.id, { original: true, rev: editPage.rev })}
+            initial={editPage.corners ?? FULL}
             busy={busy}
-            onApply={rescan}
-            onAuto={() => rescan(null)}
-            onCancel={() => setEditing(false)}
+            onApply={(c) => rescan(editPage.id, c)}
+            onAuto={() => rescan(editPage.id, null)}
+            onCancel={() => setEditing(null)}
           />
         ) : (
           <>
-            <div className="panel-head">
-              {doc.has_processed && (
-                <>
-                  <button className={showOrig ? "" : "chip active"} onClick={() => setShowOrig(false)}>
-                    {t("processed")}
-                  </button>
-                  <button className={showOrig ? "chip active" : ""} onClick={() => setShowOrig(true)}>
-                    {t("original")}
-                  </button>
-                </>
-              )}
-              <button disabled={doc.scan_status === "pending"} onClick={() => setEditing(true)}>
-                {t("crop")}
-              </button>
-            </div>
-            <a href={api.fileUrl(id, { original: showOrig, rev: doc.rev })} target="_blank" rel="noreferrer">
-              <img className="full" src={api.fileUrl(id, { original: showOrig, rev: doc.rev })} alt="" />
-            </a>
+            {doc.pages.some((p) => p.has_processed) && (
+              <div className="panel-head">
+                <button className={showOrig ? "" : "chip active"} onClick={() => setShowOrig(false)} title={t("processed")} aria-label={t("processed")}>
+                  <Icon name="wand" />
+                </button>
+                <button className={showOrig ? "chip active" : ""} onClick={() => setShowOrig(true)} title={t("original")} aria-label={t("original")}>
+                  <Icon name="image" />
+                </button>
+              </div>
+            )}
+            {doc.pages.map((p, i) => (
+              <div key={p.id} className="page">
+                <div className="panel-head page-tools">
+                  {many && <span className="pageno">{i + 1}/{doc.pages.length}</span>}
+                  {many && ib("up", t("up"), () => move(i, -1), { disabled: i === 0 })}
+                  {many && ib("down", t("down"), () => move(i, 1), { disabled: i === doc.pages.length - 1 })}
+                  {ib("rotl", t("rotate_left"), () => pageOp(() => api.rotatePage(id, p.id, -90)), { disabled: p.scan_status === "pending" })}
+                  {ib("rotr", t("rotate_right"), () => pageOp(() => api.rotatePage(id, p.id, 90)), { disabled: p.scan_status === "pending" })}
+                  {ib("crop", t("crop"), () => setEditing(p.id), { disabled: p.scan_status === "pending" })}
+                  <a className="btn" href={api.pageFileUrl(id, p.id, { download: true, original: showOrig })} title={t("download")} aria-label={t("download")}><Icon name="download" /></a>
+                  {many && ib("trash", t("del"), async () => (await ask(`${i + 1}/${doc.pages.length}`)) && pageOp(() => api.deletePage(id, p.id)), { danger: true })}
+                </div>
+                <a href={api.pageFileUrl(id, p.id, { original: showOrig, rev: p.rev })} target="_blank" rel="noreferrer">
+                  <img className="full" src={api.pageFileUrl(id, p.id, { original: showOrig, rev: p.rev })} alt="" />
+                </a>
+              </div>
+            ))}
           </>
         )}
         <label>
           {t("title")}
           <input value={title} onChange={(e) => setTitle(e.target.value)} onBlur={() => title.trim() && title !== doc.title && save({ title })} />
         </label>
+        {doc.suggest?.title && doc.suggest.title !== title && (
+          <div className="chips">
+            <button className="chip" onClick={() => (setTitle(doc.suggest!.title!), save({ title: doc.suggest!.title }))}>
+              <Icon name="wand" size={14} /> {doc.suggest.title}
+            </button>
+          </div>
+        )}
         <label>
           {t("date")}
           <input
@@ -494,6 +602,13 @@ function Detail(props: {
             }}
           />
         </label>
+        {doc.suggest?.date && doc.suggest.date !== date && (
+          <div className="chips">
+            <button className="chip" onClick={() => (setDate(doc.suggest!.date!), save({ doc_date: doc.suggest!.date }))}>
+              <Icon name="wand" size={14} /> {doc.suggest.date}
+            </button>
+          </div>
+        )}
         <label>
           {t("tags")}
           <input value={tags} onChange={(e) => setTags(e.target.value)} onBlur={() => save({ tags: tagList() })} />
@@ -511,7 +626,7 @@ function Detail(props: {
             <option value="">/</option>
             {dirs.map(({ dir, depth }) => (
               <option key={dir.id} value={dir.id}>
-                {"  ".repeat(depth)}
+                {"  ".repeat(depth)}
                 {dir.name}
               </option>
             ))}

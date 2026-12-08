@@ -78,8 +78,10 @@ def update_directory(dir_id: int, body: DirectoryPatch, db: Session = Depends(ge
 def delete_directory(dir_id: int, db: Session = Depends(get_db)):
     d = _get(db, dir_id)
     has_child = db.scalar(select(Directory.id).where(Directory.parent_id == d.id).limit(1))
-    has_doc = db.scalar(select(Document.id).where(Document.directory_id == d.id).limit(1))
+    has_doc = db.scalar(select(Document.id).where(Document.directory_id == d.id, Document.deleted_at.is_(None)).limit(1))
     if has_child or has_doc:
         raise HTTPException(409, "directory is not empty")
+    for t in db.scalars(select(Document).where(Document.directory_id == d.id)).all():  # ゴミ箱の中身は一番上に戻す
+        t.directory_id = None
     db.delete(d)
     db.commit()

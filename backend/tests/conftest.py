@@ -16,7 +16,7 @@ from app.main import app
 
 @pytest.fixture(autouse=True)
 def fake_ocr(monkeypatch):
-    monkeypatch.setattr(ocr, "extract_text", lambda path: "請求書 invoice 12345")
+    monkeypatch.setattr(ocr, "extract", lambda path: ("請求書 invoice 12345", [["請求書", 0.1, 0.1, 0.3, 0.15]]))
 
 
 @pytest.fixture()

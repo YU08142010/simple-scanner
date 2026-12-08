@@ -61,8 +61,8 @@ def test_api_auto_scan_and_manual_corners(client):
     Image.fromarray(cv2.cvtColor(synthetic_photo(), cv2.COLOR_BGR2RGB)).save(buf, "JPEG", quality=90)
     r = client.post("/api/documents", files={"file": ("p.jpg", buf.getvalue(), "image/jpeg")})
     doc = client.get(f"/api/documents/{r.json()['id']}").json()
-    assert doc["scan_status"] == "done" and doc["has_processed"] and doc["rev"] == 1
-    assert np.abs(np.array(doc["corners"]) - PAPER).max() < 0.02
+    assert doc["scan_status"] == "done" and doc["pages"][0]["has_processed"] and doc["pages"][0]["rev"] == 1
+    assert np.abs(np.array(doc["pages"][0]["corners"]) - PAPER).max() < 0.02
 
     orig = client.get(f"/api/documents/{doc['id']}/file?original=true")
     proc = client.get(f"/api/documents/{doc['id']}/file")
@@ -75,15 +75,15 @@ def test_api_auto_scan_and_manual_corners(client):
     # 手動で角を指定して再補正
     manual = [[0.0, 0.0], [1.0, 0.0], [1.0, 0.5], [0.0, 0.5]]
     r = client.post(f"/api/documents/{doc['id']}/scan", json={"corners": manual})
-    assert r.status_code == 200 and r.json()["rev"] == 2
-    assert r.json()["corners"] == manual
+    assert r.status_code == 200 and r.json()["pages"][0]["rev"] == 2
+    assert r.json()["pages"][0]["corners"] == manual
     assert size(client.get(f"/api/documents/{doc['id']}/file").content) == (W, H // 2)
 
     # 不正な角は拒否、null は自動検出に戻る
     assert client.post(f"/api/documents/{doc['id']}/scan", json={"corners": [[0, 0]]}).status_code == 422
     assert client.post(f"/api/documents/{doc['id']}/scan", json={"corners": [[0, 0], [2, 0], [1, 1], [0, 1]]}).status_code == 422
     r = client.post(f"/api/documents/{doc['id']}/scan", json={})
-    assert np.abs(np.array(r.json()["corners"]) - PAPER).max() < 0.02
+    assert np.abs(np.array(r.json()["pages"][0]["corners"]) - PAPER).max() < 0.02
 
     assert client.delete(f"/api/documents/{doc['id']}").status_code == 204
 
@@ -157,7 +157,7 @@ def test_upload_accepts_corners_and_strength(client):
         data={"corners": manual, "saturation": "0.9", "contrast": "0.9"},
     )
     doc = client.get(f"/api/documents/{r.json()['id']}").json()
-    assert doc["corners"] == json.loads(manual)  # 画面で検出した角をそのまま使う
+    assert doc["pages"][0]["corners"] == json.loads(manual)  # 画面で検出した角をそのまま使う
     bad = client.post("/api/documents", files={"file": ("p.jpg", buf.getvalue(), "image/jpeg")}, data={"saturation": "3"})
     assert bad.status_code == 422
 

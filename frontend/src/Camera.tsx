@@ -1,4 +1,5 @@
 import Icon from "./Icon";
+import { submit } from "./queue";
 import { t } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
@@ -27,11 +28,18 @@ export default function Camera(props: {
   dirs: Flat[];
   folder: number | null;
   armed: boolean;
+  mode: "single" | "multi";
+  docId?: number;
   onFolder: (id: number | null) => void;
   onCaptured: (docId: number) => void;
   onClose: () => void;
 }) {
   const { dirs, folder, onFolder, onCaptured, onClose } = props;
+  const multi = props.mode === "multi";
+  const group = useRef(Math.random().toString(36).slice(2) + Date.now().toString(36));
+  const docRef = useRef<number | null>(props.docId ?? null);
+  const queuedRef = useRef(false);
+  const [count, setCount] = useState(0);
   const video = useRef<HTMLVideoElement>(null);
   const work = useRef<HTMLCanvasElement>(document.createElement("canvas"));
   const [corners, setCorners] = useState<Pt[] | null>(null);
@@ -68,16 +76,40 @@ export default function Camera(props: {
       c.getContext("2d")!.drawImage(v, 0, 0);
       const blob = await new Promise<Blob | null>((r) => c.toBlob(r, "image/jpeg", 0.92));
       if (!blob) throw new Error("capture failed");
-      const doc = await api.upload(new File([blob], `${stamp()}.jpg`, { type: "image/jpeg" }), folderRef.current, {
+      const r = await submit({
+        file: blob,
+        name: `${stamp()}.jpg`,
+        directory_id: folderRef.current,
         corners: cs,
+        group: multi ? group.current : null,
+        docId: docRef.current,
         ...strength(cfg.current),
       });
-      onCaptured(doc.id);
+      if (r.doc) docRef.current = r.doc.id;
+      if (r.queued) queuedRef.current = true;
+      if (!multi && r.doc) {
+        onCaptured(r.doc.id);
+        return;
+      }
+      // 複数枚、または送信待ちのときは、そのまま次の撮影へ
+      setCount((n) => n + 1);
+      s.armed = false;
+      s.captured = cs ?? s.last;
+      s.ref = null;
+      s.since = 0;
+      s.peaks = [];
+      s.busy = false;
+      setBusy(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       s.busy = false;
       setBusy(false);
     }
+  };
+
+  const finish = () => {
+    if (multi && docRef.current && !queuedRef.current) onCaptured(docRef.current);
+    else onClose();
   };
 
   const handle = (det: Detection) => {
@@ -186,9 +218,14 @@ export default function Camera(props: {
         <div style={{ width: `${progress * 100}%` }} />
       </div>
       <div className="controls">
-        <button onClick={onClose} title={t("close")} aria-label={t("close")}>
+        <button onClick={count > 0 ? finish : onClose} title={t("close")} aria-label={t("close")}>
           <Icon name="x" />
         </button>
+        {count > 0 && (
+          <button className="primary" onClick={finish} title={t("save")} aria-label={t("save")}>
+            <Icon name="check" /> {count}
+          </button>
+        )}
         <button className="shutter" disabled={busy} onClick={() => capture(st.current.last)} aria-label={t("shutter")} />
         <select value={folder ?? ""} onChange={(e) => onFolder(e.target.value === "" ? null : Number(e.target.value))}>
           <option value="">/</option>

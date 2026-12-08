@@ -18,7 +18,7 @@ def normalize(text: str) -> str:
     return text.strip()
 
 
-def _rapid(path: str) -> str:
+def _rapid(path: str) -> tuple[str, list]:
     global _engine
     with _lock:  # モデルの初期化と推論は同時に走らせない
         if _engine is None:
@@ -26,7 +26,16 @@ def _rapid(path: str) -> str:
 
             _engine = RapidOCR(params={"Rec.lang_type": LangRec.JAPAN})
         result = _engine(path)
-    return "\n".join(result.txts) if result.txts else ""
+    if not result.txts:
+        return "", []
+    with Image.open(path) as im:
+        w, h = ImageOps.exif_transpose(im).size
+    boxes = []
+    for txt, quad in zip(result.txts, result.boxes):
+        xs = [float(p[0]) / w for p in quad]
+        ys = [float(p[1]) / h for p in quad]
+        boxes.append([txt, min(xs), min(ys), max(xs), max(ys)])
+    return "\n".join(result.txts), boxes
 
 
 def _tesseract(path: str) -> str:
@@ -41,10 +50,16 @@ def _tesseract(path: str) -> str:
         return pytesseract.image_to_string(img, lang=config.OCR_LANG)
 
 
-def extract_text(path: str) -> str:
+def extract(path: str) -> tuple[str, list]:
+    """(本文, 文字の位置の一覧)を返す。位置は画像に対する割合(0〜1)。Tesseract のときは位置なし。"""
     if config.OCR_ENGINE == "rapidocr":
         try:
-            return normalize(_rapid(path))
+            text, boxes = _rapid(path)
+            return normalize(text), [[normalize(b[0])] + b[1:] for b in boxes]
         except Exception:
             pass  # RapidOCR が使えない環境では Tesseract に切り替える
-    return normalize(_tesseract(path))
+    return normalize(_tesseract(path)), []
+
+
+def extract_text(path: str) -> str:
+    return extract(path)[0]

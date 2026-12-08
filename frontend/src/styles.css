@@ -93,3 +93,12 @@ button, .btn { display: inline-flex; align-items: center; justify-content: cente
 .iconsel select { position: absolute; inset: 0; opacity: 0; width: 100%; }
 .dialog form { display: flex; flex-direction: column; gap: 16px; }
 .side, .node, .card { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.choices { display: flex; gap: 12px; }
+.choices button { flex: 1; flex-direction: column; padding: 20px 8px; gap: 8px; }
+.page { display: flex; flex-direction: column; gap: 6px; }
+.page-tools { align-items: center; }
+.pageno { font-size: 13px; color: #6b7280; }
+.chip svg { vertical-align: -2px; }
+.snippet { font-size: 12px; color: #6b7280; padding: 0 8px 6px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.pages-badge { position: absolute; left: 6px; top: 6px; background: rgba(17,24,39,.8); color: #fff; font-size: 12px; border-radius: 10px; padding: 1px 8px; }
+.node.trash { margin-top: 12px; color: #6b7280; }

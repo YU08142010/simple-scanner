@@ -2,12 +2,19 @@ import { useEffect, useState } from "react";
 import Icon from "./Icon";
 import { t } from "./i18n";
 
-type Req = { message: string; input?: string; resolve: (v: boolean | string | null) => void };
+type Choice = { icon: string; label: string };
+type Req = { message: string; input?: string; choices?: Choice[]; resolve: (v: boolean | string | number | null) => void };
 let show: ((r: Req) => void) | null = null;
 
 /** ブラウザの confirm の代わりに、サイト内の確認画面を出す。 */
 export const ask = (message: string) =>
   new Promise<boolean>((resolve) => (show ? show({ message, resolve: (v) => resolve(v === true) }) : resolve(false)));
+
+/** 選択肢のボタンを並べた画面を出す。選んだ番号、キャンセルは null。 */
+export const askChoice = (choices: Choice[]) =>
+  new Promise<number | null>((resolve) =>
+    show ? show({ message: "", choices, resolve: (v) => resolve(typeof v === "number" ? v : null) }) : resolve(null),
+  );
 
 /** ブラウザの prompt の代わりに、サイト内の入力画面を出す。キャンセルは null。 */
 export const askText = (label: string, initial = "") =>
@@ -29,6 +36,22 @@ export function ConfirmHost() {
   }, []);
   if (!req) return null;
   const isInput = req.input !== undefined;
+  if (req.choices) {
+    return (
+      <div className="dialog-back" onClick={() => (req.resolve(null), setReq(null))}>
+        <div className="dialog" onClick={(e) => e.stopPropagation()}>
+          <div className="choices">
+            {req.choices.map((c, i) => (
+              <button key={i} onClick={() => (req.resolve(i), setReq(null))} autoFocus={i === 0}>
+                <Icon name={c.icon} size={32} />
+                <span>{c.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
   const done = (ok: boolean) => {
     req.resolve(isInput ? (ok ? text.trim() : null) : ok);
     setReq(null);

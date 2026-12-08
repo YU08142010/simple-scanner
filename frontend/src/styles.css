@@ -155,3 +155,6 @@ input.switch:checked::after { transform: translateX(18px); }
 .node.doc { padding: 4px 8px; font-size: 13px; color: #374151; flex: 1; min-width: 0; }
 .node.doc img { width: 24px; height: 24px; object-fit: cover; border-radius: 3px; border: 1px solid #e5e7eb; flex: none; background: #f3f4f6; }
 .node.doc small { margin-left: auto; color: #6b7280; }
+.srow.link { text-decoration: none; color: inherit; }
+.srow.link:hover { background: #f9fafb; }
+.srow .muted { color: #6b7280; font-size: 13px; }

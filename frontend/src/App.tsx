@@ -958,6 +958,8 @@ function CornerEditor(props: {
   );
 }
 
+const REPO_URL = "https://github.com/YU08142010/simple-scanner";
+
 function SettingsPanel(props: { value: Settings; onChange: (v: Settings) => void; onClose: () => void }) {
   const { value, onChange, onClose } = props;
   const [ver, setVer] = useState<VersionInfo | null>(null);
@@ -1080,6 +1082,19 @@ function SettingsPanel(props: { value: Settings; onChange: (v: Settings) => void
             </div>
           </div>
           {verError && <div className="error">{verError}</div>}
+        </section>
+
+        <section>
+          <div className="group">
+            <a className="srow link" href={REPO_URL} target="_blank" rel="noopener noreferrer">
+              <span>GitHub</span>
+              <span className="muted">YU08142010/simple-scanner</span>
+            </a>
+            <a className="srow link" href={`${REPO_URL}/blob/main/LICENSE`} target="_blank" rel="noopener noreferrer">
+              <span>License</span>
+              <span className="muted">Apache 2.0</span>
+            </a>
+          </div>
         </section>
       </div>
     </div>

@@ -167,14 +167,11 @@ export default function App() {
 
   return (
     <div className="app">
-      <aside className={menu ? "side open" : "side"} {...press.bind((x, y) => setMenuDir({ dir: null, x, y }))}>
-        <button
-          className={cur === null && !searching ? "node active" : "node"}
-          onClick={() => press.clicked() && select(null)}
-          {...press.bind((x, y) => setMenuDir({ dir: null, x, y }), true)}
-        >
-          /
-        </button>
+      <aside
+        className={menu ? "side open" : "side"}
+        onClick={(e) => e.target === e.currentTarget && press.clicked() && select(null)}
+        {...press.bind((x, y) => setMenuDir({ dir: null, x, y }))}
+      >
         {flat.map(({ dir, depth }) => (
           <button
             key={dir.id}

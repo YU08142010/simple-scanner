@@ -72,3 +72,24 @@ def test_document_lifecycle(client):
 def test_rejects_non_image(client):
     r = client.post("/api/documents", files={"file": ("a.txt", b"hello", "text/plain")})
     assert r.status_code == 415
+
+
+def test_titles_are_unique_per_directory(client):
+    t = lambda r: r.json()["title"]
+    assert t(upload(client, name="image.png")) == "image"
+    assert t(upload(client, name="image.png")) == "image (2)"
+    assert t(upload(client, name="image.png")) == "image (3)"
+    d = client.post("/api/directories", json={"name": "d"}).json()
+    other = upload(client, name="image.png", directory_id=d["id"]).json()
+    assert other["title"] == "image"  # 別フォルダなら重複しない
+
+    # 同じ名前への変更は番号が付き、自分自身の名前はそのまま保てる
+    r = client.patch(f"/api/documents/{other['id']}", json={"move": True, "directory_id": None})
+    assert r.json()["title"] == "image (4)"
+    r = client.patch(f"/api/documents/{other['id']}", json={"title": "image (4)"})
+    assert r.json()["title"] == "image (4)"
+    first = client.get("/api/documents").json()
+    ids = {d["title"]: d["id"] for d in first}
+    r = client.patch(f"/api/documents/{ids['image (3)']}", json={"title": "image"})
+    assert r.json()["title"] == "image (3)"  # image と image (2) は使用済み。自分の元の名前が空く
+    assert len({d["title"] for d in client.get("/api/documents?root=true").json()}) == 4

@@ -34,6 +34,21 @@ def _get(db: Session, doc_id: int) -> Document:
     return d
 
 
+def _unique_title(db: Session, title: str, directory_id: int | None, exclude_id: int | None = None) -> str:
+    """同じフォルダ内でタイトルが重複しないよう、必要なら "名前 (2)" のように番号を付ける。"""
+    where = [Document.user_id == UID, Document.title.is_not(None)]
+    where.append(Document.directory_id.is_(None) if directory_id is None else Document.directory_id == directory_id)
+    if exclude_id is not None:
+        where.append(Document.id != exclude_id)
+    taken = set(db.scalars(select(Document.title).where(*where)).all())
+    if title not in taken:
+        return title
+    n = 2
+    while f"{title} ({n})" in taken:
+        n += 1
+    return f"{title} ({n})"
+
+
 def _tags(tags: list[str]) -> str:
     seen: list[str] = []
     for t in (x.strip().replace(",", "") for x in tags):
@@ -106,7 +121,7 @@ async def upload(
     name = file.filename or ""
     doc = Document(
         user_id=UID, directory_id=directory_id,
-        title=title.strip() or name.rsplit(".", 1)[0] or "untitled",
+        title=_unique_title(db, title.strip() or name.rsplit(".", 1)[0] or "untitled", directory_id),
         original_name=name, mime=mime, file_path=file_rel, thumb_path=thumb_rel,
         doc_date=date.today(),
     )
@@ -148,10 +163,11 @@ def get_document(doc_id: int, db: Session = Depends(get_db)):
 @router.patch("/{doc_id}", response_model=DocumentOut)
 def update_document(doc_id: int, body: DocumentPatch, db: Session = Depends(get_db)):
     d = _get(db, doc_id)
+    new_title = d.title
     if body.title is not None:
         if not body.title.strip():
             raise HTTPException(422, "invalid title")
-        d.title = body.title.strip()
+        new_title = body.title.strip()
     if body.tags is not None:
         d.tags = _tags(body.tags)
     if body.clear_date:
@@ -164,6 +180,8 @@ def update_document(doc_id: int, body: DocumentPatch, db: Session = Depends(get_
             if not dr or dr.user_id != UID:
                 raise HTTPException(404, "directory not found")
         d.directory_id = body.directory_id
+    if body.title is not None or body.move:
+        d.title = _unique_title(db, new_title, d.directory_id, exclude_id=d.id)
     db.commit()
     return _out(d, with_text=True)
 

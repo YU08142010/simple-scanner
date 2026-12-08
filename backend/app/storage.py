@@ -62,3 +62,20 @@ def remove(*rels: str) -> None:
             (config.STORAGE_DIR / rel).unlink()
         except FileNotFoundError:
             pass
+
+
+def duplicate(file_rel: str, thumb_rel: str, processed_rel: str | None) -> tuple[str, str, str | None]:
+    """保存済みの画像一式を新しいIDでコピーし、新しい相対パスを返す。"""
+    import shutil
+
+    key = uuid.uuid4().hex
+    sub = Path(key[:2])
+    ext = Path(file_rel).suffix
+    new_file = f"originals/{sub}/{key}{ext}"
+    new_thumb = f"thumbs/{sub}/{key}.jpg"
+    new_proc = f"processed/{sub}/{key}.jpg" if processed_rel else None
+    for src, dst in ((file_rel, new_file), (thumb_rel, new_thumb), (processed_rel, new_proc)):
+        if src and dst:
+            (config.STORAGE_DIR / dst).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(config.STORAGE_DIR / src, config.STORAGE_DIR / dst)
+    return new_file, new_thumb, new_proc

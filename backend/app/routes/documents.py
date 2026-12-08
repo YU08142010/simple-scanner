@@ -235,6 +235,21 @@ def retry_ocr(doc_id: int, background: BackgroundTasks, db: Session = Depends(ge
     return _out(d)
 
 
+@router.post("/{doc_id}/duplicate", response_model=DocumentOut, status_code=201)
+def duplicate_document(doc_id: int, db: Session = Depends(get_db)):
+    d = _get(db, doc_id)
+    file_rel, thumb_rel, proc_rel = storage.duplicate(d.file_path, d.thumb_path, d.processed_path)
+    copy = Document(
+        user_id=UID, directory_id=d.directory_id, title=_unique_title(db, d.title, d.directory_id),
+        tags=d.tags, doc_date=d.doc_date, original_name=d.original_name, mime=d.mime,
+        file_path=file_rel, thumb_path=thumb_rel, processed_path=proc_rel, corners=d.corners,
+        scan_status=d.scan_status, rev=d.rev, ocr_text=d.ocr_text, ocr_status=d.ocr_status,
+    )
+    db.add(copy)
+    db.commit()
+    return _out(copy)
+
+
 @router.delete("/{doc_id}", status_code=204)
 def delete_document(doc_id: int, db: Session = Depends(get_db)):
     d = _get(db, doc_id)

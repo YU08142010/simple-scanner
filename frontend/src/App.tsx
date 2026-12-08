@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, Dir, Doc, VersionInfo } from "./api";
 import Camera from "./Camera";
+import DocMenu, { MenuTarget } from "./DocMenu";
 import { t, setLang } from "./i18n";
 import { COLORS, Color, Settings, loadSettings, saveSettings, strength } from "./settings";
 
@@ -57,6 +58,28 @@ export default function App() {
   const [shootDir, setShootDir] = useState<number | null>(null);
   const [confirm, setConfirm] = useState<number | null>(null);
   const picker = useRef<HTMLInputElement>(null);
+  const [menuDoc, setMenuDoc] = useState<MenuTarget | null>(null);
+  const press = useRef<{ timer: number; x: number; y: number; fired: boolean } | null>(null);
+
+  const cancelPress = () => {
+    if (press.current) clearTimeout(press.current.timer);
+  };
+  const startPress = (d: Doc, e: React.PointerEvent) => {
+    if (e.pointerType === "mouse") return;
+    const x = e.clientX;
+    const y = e.clientY;
+    cancelPress();
+    const st = { timer: 0, x, y, fired: false };
+    st.timer = window.setTimeout(() => {
+      st.fired = true;
+      setMenuDoc({ doc: d, x, y });
+    }, 500);
+    press.current = st;
+  };
+  const movePress = (e: React.PointerEvent) => {
+    const st = press.current;
+    if (st && Math.hypot(e.clientX - st.x, e.clientY - st.y) > 10) cancelPress();
+  };
 
   const changeSettings = (v: Settings) => {
     setLang(v.lang);
@@ -212,7 +235,24 @@ export default function App() {
 
         <div className="grid">
           {docs.map((d) => (
-            <button key={d.id} className="card" onClick={() => setOpen(d.id)}>
+            <button
+              key={d.id}
+              className="card"
+              onClick={() => {
+                if (press.current?.fired) press.current.fired = false;
+                else setOpen(d.id);
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                cancelPress();
+                if (press.current) press.current.fired = false;
+                setMenuDoc({ doc: d, x: e.clientX, y: e.clientY });
+              }}
+              onPointerDown={(e) => startPress(d, e)}
+              onPointerMove={movePress}
+              onPointerUp={cancelPress}
+              onPointerCancel={cancelPress}
+            >
               <img src={api.thumbUrl(d.id, d.rev)} alt="" loading="lazy" />
               <span className="title">{d.title}</span>
               {d.ocr_status === "pending" && <span className="badge">OCR</span>}
@@ -220,6 +260,29 @@ export default function App() {
           ))}
         </div>
       </main>
+
+      {menuDoc && (
+        <DocMenu
+          target={menuDoc}
+          folders={flat.map(({ dir, depth }) => ({ id: dir.id, name: dir.name, depth }))}
+          onClose={() => setMenuDoc(null)}
+          onOpen={() => setOpen(menuDoc.doc.id)}
+          onDuplicate={() => run(async () => (await api.duplicateDoc(menuDoc.doc.id), loadDocs()))}
+          onRename={() => {
+            const name = window.prompt(t("name"), menuDoc.doc.title);
+            if (name?.trim()) run(async () => (await api.patchDoc(menuDoc.doc.id, { title: name.trim() }), loadDocs()));
+          }}
+          onMove={(dir) => run(async () => (await api.patchDoc(menuDoc.doc.id, { move: true, directory_id: dir }), loadDocs()))}
+          onDownload={() => {
+            const a = document.createElement("a");
+            a.href = api.fileUrl(menuDoc.doc.id, { download: true });
+            a.click();
+          }}
+          onDelete={() => {
+            if (window.confirm(t("del"))) run(async () => (await api.deleteDoc(menuDoc.doc.id), loadDocs(), loadDirs()));
+          }}
+        />
+      )}
 
       {showSettings && <SettingsPanel value={settings} onChange={changeSettings} onClose={() => setShowSettings(false)} />}
 

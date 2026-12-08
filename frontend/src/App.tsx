@@ -665,8 +665,8 @@ function SettingsPanel(props: { value: Settings; onChange: (v: Settings) => void
         </label>
         <div className="version">
           <span>v{ver?.current ?? ""}</span>
-          <button onClick={recheck} disabled={updating}>
-            確認
+          <button onClick={recheck} disabled={updating} title={t("check")} aria-label={t("check")}>
+            <Icon name="refresh" />
           </button>
           {ver?.update_available && ver.can_update && (
             <button className="primary" onClick={startUpdate} disabled={updating}>

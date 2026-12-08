@@ -59,6 +59,8 @@
 - ボタンは文字ではなくアイコン(`frontend/src/Icon.tsx`)にし、`title` と `aria-label` に文言を入れる。アイコンを足すときは `Icon.tsx` にパスを足す
 - ブラウザ標準のダイアログ(`window.confirm` / `prompt` / `alert`)は使わない。確認は `frontend/src/Confirm.tsx` の `ask()`、文字の入力は `askText()` で、サイト内の画面を出す。エラーは画面内に表示する
 
+- サイトのアイコン(タブ・ホーム画面)は `frontend/public/` の `favicon.svg`(元の図)と、そこから作った PNG(`icon-192.png`、`icon-512.png`、`apple-touch-icon.png`、`favicon-32.png`)。図を変えたら両方を作り直す
+
 ## 開発ルール
 
 - ブランチは `develop` で実装し、後から `main` にマージしてリモートへプッシュする

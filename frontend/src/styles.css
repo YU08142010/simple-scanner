@@ -37,18 +37,20 @@ header input[type="search"] { flex: 1; min-width: 0; }
 .full { width: 100%; border-radius: 6px; background: #f3f4f6; }
 label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #4b5563; }
 
+.side-backdrop { display: none; }
 @media (max-width: 720px) {
   .menu-btn { display: inline-block; }
   .side-back { display: flex; }
   .side { position: fixed; inset: 0 auto 0 0; background: #fff; z-index: 5; transform: translateX(-100%); transition: transform 0.15s; width: 260px; }
-  .side.open { transform: none; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.4); }
+  .side.open { transform: none; }
+  .side-backdrop { display: block; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.4); z-index: 4; }
 }
 
 .editor { position: relative; touch-action: none; user-select: none; -webkit-user-select: none; }
 .editor img { display: block; pointer-events: none; }
 .editor svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.editor polygon { fill: rgba(37, 99, 235, 0.15); stroke: #2563eb; stroke-width: 0.004; vector-effect: non-scaling-stroke; }
-.handle { position: absolute; width: 28px; height: 28px; margin: -14px 0 0 -14px; border-radius: 50%; background: rgba(37, 99, 235, 0.85); border: 3px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4); touch-action: none; cursor: grab; }
+
+
 button:disabled { opacity: 0.5; cursor: default; }
 
 button.primary { background: #111827; color: #fff; border-color: #111827; }
@@ -140,3 +142,10 @@ input.switch:checked::after { transform: translateX(18px); }
 .shutter-wrap.blur .track { stroke: #f59e0b; opacity: 0.5; }
 .side-back { display: none; border-bottom: 1px solid #e5e7eb; margin-bottom: 4px; }
 @media (max-width: 720px) { .side-back { display: flex; } }
+.editor-pad { padding: 20px; background: #e5e7eb; border-radius: 8px; }
+.editor .shade { fill: rgba(0, 0, 0, 0.5); }
+.editor .edge-under { fill: none; stroke: #fff; stroke-width: 5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.editor .edge { fill: none; stroke: #2563eb; stroke-width: 2.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.handle { position: absolute; width: 48px; height: 48px; margin: -24px 0 0 -24px; touch-action: none; cursor: grab; }
+.handle::after { content: ""; position: absolute; left: 12px; top: 12px; width: 24px; height: 24px; box-sizing: border-box; border-radius: 50%; background: #fff; border: 5px solid #2563eb; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); transition: transform 0.1s; }
+.handle.active::after { background: #f59e0b; border-color: #fff; transform: scale(1.4); }

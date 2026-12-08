@@ -106,7 +106,7 @@ export const api = {
   rotatePage: (id: number, pid: number, degrees: number) =>
     req<Doc>(`/api/documents/${id}/pages/${pid}/rotate`, json("POST", { degrees })),
   reorderPages: (id: number, ids: number[]) => req<Doc>(`/api/documents/${id}/pages/order`, json("POST", { ids })),
-  rescanPage: (id: number, pid: number, corners: [number, number][] | null, o: Strength = {}) =>
+  rescanPage: (id: number, pid: number, corners: [number, number][] | null, o: Strength & { source?: "original" | "processed" } = {}) =>
     req<Doc>(`/api/documents/${id}/pages/${pid}/scan`, json("POST", { corners, ...o })),
   pdfUrl: (id: number) => `/api/documents/${id}/pdf`,
   pageFileUrl: (id: number, pid: number, o: { download?: boolean; original?: boolean; rev?: number } = {}) => {

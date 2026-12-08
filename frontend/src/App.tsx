@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, Dir, Doc, VersionInfo } from "./api";
+import { api, Dir, Doc, Page, VersionInfo } from "./api";
 import Camera from "./Camera";
 import Icon from "./Icon";
 import { ask, askChoice, askText, ConfirmHost } from "./Confirm";
@@ -71,6 +71,7 @@ export default function App() {
   const [menuDoc, setMenuDoc] = useState<MenuTarget | null>(null);
   const [menuDir, setMenuDir] = useState<FolderTarget | null>(null);
   const press = useLongPress();
+  const swipe = useRef<{ x: number; y: number } | null>(null);
 
   const changeSettings = (v: Settings) => {
     setLang(v.lang);
@@ -262,8 +263,18 @@ export default function App() {
 
   return (
     <div className="app">
+      {menu && <div className="side-backdrop" onClick={() => setMenu(false)} />}
       <aside
         className={menu ? "side open" : "side"}
+        onTouchStart={(e) => (swipe.current = { x: e.touches[0].clientX, y: e.touches[0].clientY })}
+        onTouchEnd={(e) => {
+          const s0 = swipe.current;
+          swipe.current = null;
+          if (!s0) return;
+          const dx = e.changedTouches[0].clientX - s0.x;
+          const dy = e.changedTouches[0].clientY - s0.y;
+          if (dx < -50 && Math.abs(dx) > Math.abs(dy) * 1.5) setMenu(false); // 左へスワイプで閉じる
+        }}
         onClick={(e) => e.target === e.currentTarget && press.clicked() && select(null)}
         {...press.bind((x, y) => setMenuDir({ dir: null, x, y }))}
       >
@@ -616,9 +627,9 @@ function Detail(props: {
     }
   };
 
-  const rescan = async (pid: number, corners: Pt[] | null) => {
+  const rescan = async (pid: number, corners: Pt[] | null, source: "original" | "processed" = "original") => {
     setBusy(true);
-    const d = await attempt(() => api.rescanPage(id, pid, corners, strength(settings)));
+    const d = await attempt(() => api.rescanPage(id, pid, corners, { ...strength(settings), source }));
     setBusy(false);
     if (d) {
       setDoc(d);
@@ -675,10 +686,10 @@ function Detail(props: {
         {error && <div className="error">{error}</div>}
         {editPage ? (
           <CornerEditor
-            src={api.pageFileUrl(id, editPage.id, { original: true, rev: editPage.rev })}
-            initial={editPage.corners ?? FULL}
+            page={editPage}
+            docId={id}
             busy={busy}
-            onApply={(c) => rescan(editPage.id, c)}
+            onApply={(c, source) => rescan(editPage.id, c, source)}
             onAuto={() => rescan(editPage.id, null)}
             onCancel={() => setEditing(null)}
           />
@@ -778,16 +789,26 @@ function Detail(props: {
 }
 
 function CornerEditor(props: {
-  src: string;
-  initial: Pt[];
+  page: Page;
+  docId: number;
   busy: boolean;
-  onApply: (c: Pt[]) => void;
+  onApply: (c: Pt[], source: "original" | "processed") => void;
   onAuto: () => void;
   onCancel: () => void;
 }) {
-  const [pts, setPts] = useState<Pt[]>(props.initial);
+  const { page, docId } = props;
+  // 既定は、向き・角度・色が整った補正済みの画像の全体。元画像からやり直すこともできる
+  const [source, setSource] = useState<"original" | "processed">(page.has_processed ? "processed" : "original");
+  const initial = (src: "original" | "processed"): Pt[] => (src === "original" ? (page.corners as Pt[] | null) ?? FULL : FULL);
+  const [pts, setPts] = useState<Pt[]>(initial(source));
+  const [active, setActive] = useState<number | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const drag = useRef<number | null>(null);
+
+  const pick = (src: "original" | "processed") => {
+    setSource(src);
+    setPts(initial(src));
+  };
 
   const move = (e: React.PointerEvent) => {
     if (drag.current === null || !box.current) return;
@@ -797,35 +818,54 @@ function CornerEditor(props: {
     const i = drag.current;
     setPts((p) => p.map((q, k) => (k === i ? ([x, y] as Pt) : q)));
   };
+  const release = () => {
+    drag.current = null;
+    setActive(null);
+  };
+  const ring = pts.map((p) => p.join(",")).join(" ");
+  const src = api.pageFileUrl(docId, page.id, { original: source === "original", rev: page.rev });
 
   return (
     <>
       <div className="panel-head">
-        <button disabled={props.busy} title={t("apply")} aria-label={t("apply")} onClick={() => props.onApply(pts)}>
+        <button disabled={props.busy} title={t("apply")} aria-label={t("apply")} onClick={() => props.onApply(pts, source)}>
           <Icon name="check" />
         </button>
         <button disabled={props.busy} onClick={props.onAuto} title={t("auto")} aria-label={t("auto")}><Icon name="wand" /></button>
-        <button disabled={props.busy} onClick={() => setPts(FULL)}>
-          {t("whole")}
-        </button>
+        <button disabled={props.busy} onClick={() => setPts(FULL)} title={t("whole")} aria-label={t("whole")}><Icon name="frame" /></button>
+        {page.has_processed && (
+          <>
+            <button className={source === "processed" ? "chip active" : ""} onClick={() => pick("processed")} title={t("processed")} aria-label={t("processed")}>
+              <Icon name="wand" />
+            </button>
+            <button className={source === "original" ? "chip active" : ""} onClick={() => pick("original")} title={t("original")} aria-label={t("original")}>
+              <Icon name="image" />
+            </button>
+          </>
+        )}
         <button disabled={props.busy} onClick={props.onCancel} title={t("cancel")} aria-label={t("cancel")}><Icon name="x" /></button>
       </div>
-      <div className="editor" ref={box} onPointerMove={move} onPointerUp={() => (drag.current = null)} onPointerCancel={() => (drag.current = null)}>
-        <img className="full" src={props.src} alt="" draggable={false} />
-        <svg viewBox="0 0 1 1" preserveAspectRatio="none">
-          <polygon points={pts.map((p) => p.join(",")).join(" ")} />
-        </svg>
-        {pts.map((p, i) => (
-          <div
-            key={i}
-            className="handle"
-            style={{ left: `${p[0] * 100}%`, top: `${p[1] * 100}%` }}
-            onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture(e.pointerId);
-              drag.current = i;
-            }}
-          />
-        ))}
+      <div className="editor-pad">
+        <div className="editor" ref={box} onPointerMove={move} onPointerUp={release} onPointerCancel={release}>
+          <img className="full" src={src} alt="" draggable={false} key={src} />
+          <svg viewBox="0 0 1 1" preserveAspectRatio="none">
+            <path className="shade" fillRule="evenodd" d={`M0 0H1V1H0Z M${pts.map((p) => p.join(" ")).join(" L")} Z`} />
+            <polygon className="edge-under" points={ring} />
+            <polygon className="edge" points={ring} />
+          </svg>
+          {pts.map((p, i) => (
+            <div
+              key={i}
+              className={active === i ? "handle active" : "handle"}
+              style={{ left: `${p[0] * 100}%`, top: `${p[1] * 100}%` }}
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture(e.pointerId);
+                drag.current = i;
+                setActive(i);
+              }}
+            />
+          ))}
+        </div>
       </div>
     </>
   );

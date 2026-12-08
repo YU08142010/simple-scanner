@@ -179,3 +179,22 @@ def test_small_paper_in_frame_is_detected():
     cv2.putText(img, "TEXT", (int(w * 0.42), int(h * 0.52)), cv2.FONT_HERSHEY_SIMPLEX, 2, (20, 20, 20), 5)
     found = scan.detect_corners(img)
     assert found is not None and np.abs(np.array(found) - quad).max() < 0.03
+
+
+def test_crop_again_from_the_processed_image(client):
+    import io as _io
+
+    buf = _io.BytesIO()
+    Image.fromarray(cv2.cvtColor(synthetic_photo(), cv2.COLOR_BGR2RGB)).save(buf, "JPEG")
+    r = client.post("/api/documents", files={"file": ("p.jpg", buf.getvalue(), "image/jpeg")})
+    doc = client.get(f"/api/documents/{r.json()['id']}").json()
+    pid = doc["pages"][0]["id"]
+    size = lambda b: Image.open(_io.BytesIO(b)).size
+    before = size(client.get(f"/api/documents/{doc['id']}/pages/{pid}/file").content)
+    orig = client.get(f"/api/documents/{doc['id']}/pages/{pid}/file?original=true").content
+    half = [[0.0, 0.0], [0.5, 0.0], [0.5, 1.0], [0.0, 1.0]]
+    r = client.post(f"/api/documents/{doc['id']}/pages/{pid}/scan", json={"corners": half, "source": "processed"})
+    assert r.status_code == 200
+    after = size(client.get(f"/api/documents/{doc['id']}/pages/{pid}/file").content)
+    assert abs(after[0] - before[0] * 0.5) <= 2 and after[1] == before[1]  # 補正済みの左半分だけになる
+    assert client.get(f"/api/documents/{doc['id']}/pages/{pid}/file?original=true").content == orig  # 原本は変わらない

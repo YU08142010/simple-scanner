@@ -71,7 +71,6 @@ export default function App() {
   const [menuDoc, setMenuDoc] = useState<MenuTarget | null>(null);
   const [menuDir, setMenuDir] = useState<FolderTarget | null>(null);
   const press = useLongPress();
-  const swipe = useRef<{ x: number; y: number } | null>(null);
 
   const changeSettings = (v: Settings) => {
     setLang(v.lang);
@@ -258,23 +257,41 @@ export default function App() {
     setTag("");
   };
 
+  // スマホのサイドバー: 左へスワイプで閉じる(指が動いた時点で判定。画面のどこで始めてもよい)
+  useEffect(() => {
+    if (!menu) return;
+    let s: { x: number; y: number } | null = null;
+    const start = (e: TouchEvent) => (s = { x: e.touches[0].clientX, y: e.touches[0].clientY });
+    const move = (e: TouchEvent) => {
+      if (!s) return;
+      const dx = e.touches[0].clientX - s.x;
+      const dy = e.touches[0].clientY - s.y;
+      if (dx < -40 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+        s = null;
+        setMenu(false);
+      }
+    };
+    const end = () => (s = null);
+    document.addEventListener("touchstart", start, { passive: true });
+    document.addEventListener("touchmove", move, { passive: true });
+    document.addEventListener("touchend", end);
+    document.addEventListener("touchcancel", end);
+    return () => {
+      document.removeEventListener("touchstart", start);
+      document.removeEventListener("touchmove", move);
+      document.removeEventListener("touchend", end);
+      document.removeEventListener("touchcancel", end);
+    };
+  }, [menu]);
+
   const blocked = curDir ? descendants(dirs, curDir.id) : new Set<number>();
   const searching = q !== "" || tag !== "";
 
   return (
     <div className="app">
-      {menu && <div className="side-backdrop" onClick={() => setMenu(false)} />}
+      {menu && <div className="side-backdrop" onPointerDown={() => setMenu(false)} onClick={() => setMenu(false)} />}
       <aside
         className={menu ? "side open" : "side"}
-        onTouchStart={(e) => (swipe.current = { x: e.touches[0].clientX, y: e.touches[0].clientY })}
-        onTouchEnd={(e) => {
-          const s0 = swipe.current;
-          swipe.current = null;
-          if (!s0) return;
-          const dx = e.changedTouches[0].clientX - s0.x;
-          const dy = e.changedTouches[0].clientY - s0.y;
-          if (dx < -50 && Math.abs(dx) > Math.abs(dy) * 1.5) setMenu(false); // 左へスワイプで閉じる
-        }}
         onClick={(e) => e.target === e.currentTarget && press.clicked() && select(null)}
         {...press.bind((x, y) => setMenuDir({ dir: null, x, y }))}
       >

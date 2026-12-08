@@ -30,7 +30,9 @@ services:
       - ${STORAGE_PATH:-./data/files}:/data/files
 
   frontend:
-    build: ./frontend
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
     restart: unless-stopped
     depends_on:
       - backend

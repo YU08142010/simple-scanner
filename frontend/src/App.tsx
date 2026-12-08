@@ -164,7 +164,17 @@ export default function App() {
   // 新しい版があるか、サーバーが確認した結果を定期的に見る(サーバー自身は約1時間ごとにGitHubを確認する)
   useEffect(() => {
     const look = () =>
-      api.version().then((v) => setUpdateLatest(v.update_available && v.can_update ? v.latest : null)).catch(() => {});
+      api
+        .version()
+        .then((v) => {
+          setUpdateLatest(v.update_available && v.can_update ? v.latest : null);
+          // 開いている画面がサーバーより古ければ、読み込み直す(同じ版では1回だけ)
+          if (v.current !== __APP_VERSION__ && sessionStorage.getItem("simple-scanner.reloaded") !== v.current) {
+            sessionStorage.setItem("simple-scanner.reloaded", v.current);
+            location.reload();
+          }
+        })
+        .catch(() => {});
     look();
     const t = setInterval(look, 5 * 60 * 1000);
     const vis = () => document.visibilityState === "visible" && look();

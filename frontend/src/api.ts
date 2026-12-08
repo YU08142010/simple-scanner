@@ -62,6 +62,7 @@ export const api = {
     req<Dir>(`/api/directories/${id}`, json("PATCH", { move: true, parent_id })),
   deleteDir: (id: number) => req<void>(`/api/directories/${id}`, { method: "DELETE" }),
 
+  allDocs: () => req<Doc[]>("/api/documents"),
   docs: (p: { directory_id?: number | null; q?: string; tag?: string; trash?: boolean }) => {
     const s = new URLSearchParams();
     if (p.trash) {

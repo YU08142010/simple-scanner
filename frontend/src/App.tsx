@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, Dir, Doc, Page, VersionInfo } from "./api";
 import Camera from "./Camera";
 import Icon from "./Icon";
@@ -48,6 +48,9 @@ export default function App() {
   const [dirs, setDirs] = useState<Dir[]>([]);
   const [cur, setCur] = useState<number | null>(null);
   const [docs, setDocs] = useState<Doc[]>([]);
+  // サイドバーのツリーに出す、全フォルダの書類。複数ページの書類は、開くとページが並ぶ
+  const [treeDocs, setTreeDocs] = useState<Doc[]>([]);
+  const [openDocs, setOpenDocs] = useState<Set<number>>(new Set());
   const [q, setQ] = useState("");
   const [tag, setTag] = useState("");
   const [open, setOpen] = useState<number | null>(null);
@@ -110,6 +113,12 @@ export default function App() {
       return n;
     });
   };
+  // ツリーから書類(またはそのページ)を開く。スマホではサイドバーを閉じる
+  const openFromTree = (id: number, pageId?: number) => {
+    setOpen(id);
+    setMenu(false);
+    if (pageId !== undefined) setTimeout(() => document.getElementById(`page-${pageId}`)?.scrollIntoView({ block: "start" }), 400);
+  };
   const curDir = dirs.find((d) => d.id === cur) ?? null;
 
   const run = useCallback(async <T,>(fn: () => Promise<T>) => {
@@ -121,7 +130,14 @@ export default function App() {
     }
   }, []);
 
-  const loadDirs = useCallback(() => run(async () => setDirs(await api.dirs())), [run]);
+  const loadDirs = useCallback(
+    () =>
+      run(async () => {
+        setDirs(await api.dirs());
+        setTreeDocs(await api.allDocs());
+      }),
+    [run],
+  );
   const loadDocs = useCallback(
     () => run(async () => setDocs(await api.docs({ directory_id: cur, q, tag, trash: trashView }))),
     [run, cur, q, tag, trashView],
@@ -320,16 +336,60 @@ export default function App() {
         {visible.map(({ dir, depth }) => {
           const isOpen = expanded.has(dir.id);
           return (
-            <button
-              key={dir.id}
-              className={cur === dir.id && !searching && !trashView ? "node active" : "node"}
-              style={{ paddingLeft: 12 + depth * 16 }}
-              onClick={() => press.clicked() && clickDir(dir.id)}
-              {...press.bind((x, y) => setMenuDir({ dir, x, y }), true)}
-            >
-              <Icon name={isOpen ? "folderopen" : "folder"} size={18} />
-              <span>{dir.name}</span>
-            </button>
+            <Fragment key={dir.id}>
+              <button
+                className={cur === dir.id && !searching && !trashView ? "node active" : "node"}
+                style={{ paddingLeft: 12 + depth * 16 }}
+                onClick={() => press.clicked() && clickDir(dir.id)}
+                {...press.bind((x, y) => setMenuDir({ dir, x, y }), true)}
+              >
+                <Icon name={isOpen ? "folderopen" : "folder"} size={18} />
+                <span>{dir.name}</span>
+              </button>
+              {isOpen &&
+                treeDocs
+                  .filter((d) => d.directory_id === dir.id)
+                  .map((d) => {
+                    const many = d.pages.length > 1;
+                    const pagesOpen = openDocs.has(d.id);
+                    return (
+                      <Fragment key={d.id}>
+                        <div className="node-doc" style={{ paddingLeft: 12 + (depth + 1) * 16 }}>
+                          {many ? (
+                            <button
+                              className="node-toggle"
+                              onClick={() => setOpenDocs((c) => { const n = new Set(c); n.has(d.id) ? n.delete(d.id) : n.add(d.id); return n; })}
+                              title={String(d.pages.length)}
+                              aria-label={String(d.pages.length)}
+                            >
+                              <Icon name={pagesOpen ? "up" : "down"} size={14} />
+                            </button>
+                          ) : (
+                            <span className="node-toggle" />
+                          )}
+                          <button className="node doc" onClick={() => openFromTree(d.id)} title={d.title}>
+                            <img src={api.thumbUrl(d.id, d.rev)} alt="" loading="lazy" />
+                            <span>{d.title}</span>
+                            {many && <small>{d.pages.length}</small>}
+                          </button>
+                        </div>
+                        {many &&
+                          pagesOpen &&
+                          d.pages.map((p, i) => (
+                            <button
+                              key={p.id}
+                              className="node doc"
+                              style={{ paddingLeft: 12 + (depth + 3) * 16 }}
+                              onClick={() => openFromTree(d.id, p.id)}
+                            >
+                              <img src={api.pageThumbUrl(d.id, p.id, p.rev)} alt="" loading="lazy" />
+                              <span>{i + 1}</span>
+                            </button>
+                          ))}
+                      </Fragment>
+                    );
+                  })}
+            </Fragment>
           );
         })}
         <button
@@ -733,7 +793,7 @@ function Detail(props: {
               </div>
             )}
             {doc.pages.map((p, i) => (
-              <div key={p.id} className="page">
+              <div key={p.id} id={`page-${p.id}`} className="page">
                 <div className="panel-head page-tools">
                   {many && <span className="pageno">{i + 1}/{doc.pages.length}</span>}
                   {many && ib("up", t("up"), () => move(i, -1), { disabled: i === 0 })}

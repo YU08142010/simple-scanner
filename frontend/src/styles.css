@@ -149,3 +149,9 @@ input.switch:checked::after { transform: translateX(18px); }
 .handle { position: absolute; width: 48px; height: 48px; margin: -24px 0 0 -24px; touch-action: none; cursor: grab; }
 .handle::after { content: ""; position: absolute; left: 12px; top: 12px; width: 24px; height: 24px; box-sizing: border-box; border-radius: 50%; background: #fff; border: 5px solid #2563eb; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); transition: transform 0.1s; }
 .handle.active::after { background: #f59e0b; border-color: #fff; transform: scale(1.4); }
+
+.node-doc { display: flex; align-items: center; padding-right: 8px; }
+.node-toggle { width: 18px; height: 18px; flex: none; padding: 0; border: 0; background: none; display: flex; align-items: center; justify-content: center; color: #6b7280; }
+.node.doc { padding: 4px 8px; font-size: 13px; color: #374151; flex: 1; min-width: 0; }
+.node.doc img { width: 24px; height: 24px; object-fit: cover; border-radius: 3px; border: 1px solid #e5e7eb; flex: none; background: #f3f4f6; }
+.node.doc small { margin-left: auto; color: #6b7280; }

@@ -1,3 +1,4 @@
+import Icon from "./Icon";
 import { t } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
@@ -185,7 +186,9 @@ export default function Camera(props: {
         <div style={{ width: `${progress * 100}%` }} />
       </div>
       <div className="controls">
-        <button onClick={onClose}>{t("close")}</button>
+        <button onClick={onClose} title={t("close")} aria-label={t("close")}>
+          <Icon name="x" />
+        </button>
         <button className="shutter" disabled={busy} onClick={() => capture(st.current.last)} aria-label={t("shutter")} />
         <select value={folder ?? ""} onChange={(e) => onFolder(e.target.value === "" ? null : Number(e.target.value))}>
           <option value="">/</option>

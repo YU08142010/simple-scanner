@@ -74,6 +74,7 @@ class RotateIn(BaseModel):
 
 
 class ScanIn(BaseModel):
+    source: str = "original"  # original: 元画像の四隅から作り直す / processed: 補正済みの画像をさらに切り取る
     corners: list[list[float]] | None = None  # None なら自動検出
     saturation: float | None = Field(None, ge=0, le=1)  # None なら既定値
     contrast: float | None = Field(None, ge=0, le=1)

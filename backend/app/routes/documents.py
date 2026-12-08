@@ -155,14 +155,20 @@ def apply_scan(
     corners: list[list[float]] | None,
     saturation: float | None = None,
     contrast: float | None = None,
+    source: str = "original",
 ) -> None:
-    """原本から補正済み画像を作り直す(DBのコミットは呼び出し側)。"""
+    """原本(または補正済み画像)から補正済み画像を作り直す(DBのコミットは呼び出し側)。"""
     sat, con = _strength(saturation, contrast)
-    used, out = scan.process(str(config.STORAGE_DIR / p.file_path), corners, sat, con)
+    if source == "processed" and p.processed_path:
+        # 補正済み(向き・角度・色が整った)画像の全体から、さらに切り取る。色の補正は重ねてかけない
+        full = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+        out = scan.warp(scan.load_bgr(str(config.STORAGE_DIR / p.processed_path)), corners or full)
+    else:
+        used, out = scan.process(str(config.STORAGE_DIR / p.file_path), corners, sat, con)
+        p.corners = json.dumps(used)
     new_rel = storage.save_processed(p.file_path, out)
     storage.write_thumb(new_rel, p.thumb_path)
     p.processed_path = new_rel
-    p.corners = json.dumps(used)
     p.scan_status = "done"
     p.rev += 1
 
@@ -344,7 +350,7 @@ def update_document(doc_id: int, body: DocumentPatch, db: Session = Depends(get_
 
 def _rescan(db: Session, d: Document, p: Page, body: ScanIn, background: BackgroundTasks) -> DocumentOut:
     try:
-        apply_scan(p, body.corners, body.saturation, body.contrast)
+        apply_scan(p, body.corners, body.saturation, body.contrast, body.source)
     except Exception:
         p.scan_status = "failed"
         _sync(d)

@@ -7,6 +7,10 @@ export type Doc = {
   doc_date: string | null;
   original_name: string;
   ocr_status: "pending" | "done" | "failed";
+  scan_status: "pending" | "done" | "failed" | "none";
+  has_processed: boolean;
+  corners: [number, number][] | null;
+  rev: number;
   created_at: string;
   ocr_text: string;
 };
@@ -59,6 +63,15 @@ export const api = {
     req<Doc>(`/api/documents/${id}`, json("PATCH", body)),
   retryOcr: (id: number) => req<Doc>(`/api/documents/${id}/ocr`, { method: "POST" }),
   deleteDoc: (id: number) => req<void>(`/api/documents/${id}`, { method: "DELETE" }),
-  fileUrl: (id: number, download = false) => `/api/documents/${id}/file${download ? "?download=true" : ""}`,
-  thumbUrl: (id: number) => `/api/documents/${id}/thumb`,
+  rescan: (id: number, corners: [number, number][] | null) =>
+    req<Doc>(`/api/documents/${id}/scan`, json("POST", { corners })),
+  fileUrl: (id: number, o: { download?: boolean; original?: boolean; rev?: number } = {}) => {
+    const s = new URLSearchParams();
+    if (o.download) s.set("download", "true");
+    if (o.original) s.set("original", "true");
+    if (o.rev) s.set("v", String(o.rev));
+    const q = s.toString();
+    return `/api/documents/${id}/file${q ? `?${q}` : ""}`;
+  },
+  thumbUrl: (id: number, rev = 0) => `/api/documents/${id}/thumb?v=${rev}`,
 };

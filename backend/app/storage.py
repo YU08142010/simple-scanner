@@ -34,11 +34,26 @@ def save_image(raw: bytes) -> tuple[str, str, str]:
         ImageOps.exif_transpose(img).convert("RGB").save(config.STORAGE_DIR / file_rel, "JPEG", quality=92)
 
     thumb_rel = f"thumbs/{sub}/{key}.jpg"
-    with Image.open(config.STORAGE_DIR / file_rel) as src:
+    write_thumb(file_rel, thumb_rel)
+    return file_rel, thumb_rel, _MIME[ext]
+
+
+def write_thumb(src_rel: str, thumb_rel: str) -> None:
+    with Image.open(config.STORAGE_DIR / src_rel) as src:
         t = ImageOps.exif_transpose(src).convert("RGB")
         t.thumbnail((config.THUMB_SIZE, config.THUMB_SIZE))
         t.save(config.STORAGE_DIR / thumb_rel, "JPEG", quality=80)
-    return file_rel, thumb_rel, _MIME[ext]
+
+
+def save_processed(file_rel: str, bgr) -> str:
+    """補正済み画像を保存して相対パスを返す。原本のIDから名前を決める。"""
+    import cv2
+
+    key = Path(file_rel).stem
+    rel = f"processed/{key[:2]}/{key}.jpg"
+    (config.STORAGE_DIR / rel).parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(config.STORAGE_DIR / rel), bgr, [cv2.IMWRITE_JPEG_QUALITY, 92])
+    return rel
 
 
 def remove(*rels: str) -> None:

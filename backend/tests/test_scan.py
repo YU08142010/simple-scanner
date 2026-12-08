@@ -1,0 +1,87 @@
+import io
+
+import cv2
+import numpy as np
+from PIL import Image
+
+from app import scan
+
+# 紙の四隅(画像に対する割合)。左上・右上・右下・左下。やや台形に歪ませる。
+PAPER = np.array([[0.18, 0.12], [0.86, 0.17], [0.82, 0.90], [0.10, 0.84]])
+W, H = 1200, 1600
+
+
+def synthetic_photo() -> np.ndarray:
+    """暗い机の上の、黄みがかった紙。影のグラデーションと文字行つき。"""
+    img = np.full((H, W, 3), (40, 50, 60), np.uint8)
+    pts = (PAPER * [W, H]).astype(np.int32)
+    paper = np.zeros((H, W), np.uint8)
+    cv2.fillConvexPoly(paper, pts, 255)
+    color = np.full((H, W, 3), (170, 215, 235), np.float32)  # BGR: 黄みの紙
+    shade = np.linspace(1.0, 0.55, W, dtype=np.float32)[None, :, None]  # 横方向の影
+    img[paper > 0] = (color * shade)[paper > 0].astype(np.uint8)
+    for y in range(int(H * 0.25), int(H * 0.78), 60):
+        x0, x1 = int(W * 0.25), int(W * 0.70)
+        cv2.line(img, (x0, y), (x1, y), (30, 30, 30), 8)
+    return img
+
+
+def test_detect_corners_close_to_truth():
+    found = scan.detect_corners(synthetic_photo())
+    assert found is not None
+    assert np.abs(np.array(found) - PAPER).max() < 0.02
+
+
+def test_warp_and_enhance_make_white_flat_page():
+    img = synthetic_photo()
+    out = scan.enhance(scan.warp(img, PAPER.tolist()))
+    # 背景(紙)は白に近く、色かぶりと影のムラが小さい
+    margin = out[10:60, 10:-10].reshape(-1, 3).astype(float)
+    assert margin.mean() > 235
+    assert margin.std(axis=0).max() < 12
+    assert (margin.max(axis=1) - margin.min(axis=1)).mean() < 15  # 無彩色に近い
+    # 左右の明るさの差(影)がほぼ消えている
+    left, right = out[10:60, 10:110].mean(), out[10:60, -110:-10].mean()
+    assert abs(left - right) < 12
+    # 文字は暗いまま残る
+    assert out.min() < 90
+
+
+def test_full_frame_page_falls_back_to_full_image(tmp_path):
+    p = tmp_path / "plain.png"
+    Image.new("RGB", (400, 500), "white").save(p)
+    used, out = scan.process(str(p), None)
+    assert used == scan.FULL
+    assert out.shape[:2] == (500, 400)
+
+
+def test_api_auto_scan_and_manual_corners(client):
+    buf = io.BytesIO()
+    Image.fromarray(cv2.cvtColor(synthetic_photo(), cv2.COLOR_BGR2RGB)).save(buf, "JPEG", quality=90)
+    r = client.post("/api/documents", files={"file": ("p.jpg", buf.getvalue(), "image/jpeg")})
+    doc = client.get(f"/api/documents/{r.json()['id']}").json()
+    assert doc["scan_status"] == "done" and doc["has_processed"] and doc["rev"] == 1
+    assert np.abs(np.array(doc["corners"]) - PAPER).max() < 0.02
+
+    orig = client.get(f"/api/documents/{doc['id']}/file?original=true")
+    proc = client.get(f"/api/documents/{doc['id']}/file")
+    assert orig.status_code == proc.status_code == 200
+    assert orig.content != proc.content
+    size = lambda b: Image.open(io.BytesIO(b)).size
+    assert size(orig.content) == (W, H)
+    assert size(proc.content)[0] < W and size(proc.content)[1] < H  # クロップされている
+
+    # 手動で角を指定して再補正
+    manual = [[0.0, 0.0], [1.0, 0.0], [1.0, 0.5], [0.0, 0.5]]
+    r = client.post(f"/api/documents/{doc['id']}/scan", json={"corners": manual})
+    assert r.status_code == 200 and r.json()["rev"] == 2
+    assert r.json()["corners"] == manual
+    assert size(client.get(f"/api/documents/{doc['id']}/file").content) == (W, H // 2)
+
+    # 不正な角は拒否、null は自動検出に戻る
+    assert client.post(f"/api/documents/{doc['id']}/scan", json={"corners": [[0, 0]]}).status_code == 422
+    assert client.post(f"/api/documents/{doc['id']}/scan", json={"corners": [[0, 0], [2, 0], [1, 1], [0, 1]]}).status_code == 422
+    r = client.post(f"/api/documents/{doc['id']}/scan", json={})
+    assert np.abs(np.array(r.json()["corners"]) - PAPER).max() < 0.02
+
+    assert client.delete(f"/api/documents/{doc['id']}").status_code == 204

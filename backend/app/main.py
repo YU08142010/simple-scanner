@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from . import config
-from .db import Base, engine
+from .db import Base, engine, ensure_columns
 from .routes import directories, documents
 
 
@@ -14,6 +14,7 @@ async def lifespan(_: FastAPI):
         from pathlib import Path
         Path(config.DATABASE_URL.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
     Base.metadata.create_all(engine)
+    ensure_columns()
     yield
 
 

@@ -1,4 +1,4 @@
-import io
+import json
 from datetime import date
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
@@ -7,10 +7,10 @@ from PIL import UnidentifiedImageError
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from .. import config, ocr, storage
+from .. import config, ocr, scan, storage
 from ..db import SessionLocal, get_db
 from ..models import Directory, Document
-from ..schemas import DocumentOut, DocumentPatch
+from ..schemas import DocumentOut, DocumentPatch, ScanIn
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 UID = config.DEFAULT_USER_ID
@@ -20,7 +20,9 @@ def _out(d: Document, with_text: bool = False) -> DocumentOut:
     return DocumentOut(
         id=d.id, directory_id=d.directory_id, title=d.title,
         tags=[t for t in d.tags.split(",") if t], doc_date=d.doc_date,
-        original_name=d.original_name, ocr_status=d.ocr_status, created_at=d.created_at,
+        original_name=d.original_name, ocr_status=d.ocr_status, scan_status=d.scan_status,
+        has_processed=bool(d.processed_path), rev=d.rev,
+        corners=json.loads(d.corners) if d.corners else None, created_at=d.created_at,
         ocr_text=d.ocr_text if with_text else "",
     )
 
@@ -47,13 +49,41 @@ def run_ocr(doc_id: int) -> None:
         if not d:
             return
         try:
-            d.ocr_text = ocr.extract_text(str(config.STORAGE_DIR / d.file_path))
+            d.ocr_text = ocr.extract_text(str(config.STORAGE_DIR / (d.processed_path or d.file_path)))
             d.ocr_status = "done"
         except Exception:
             d.ocr_status = "failed"
         db.commit()
     finally:
         db.close()
+
+
+def apply_scan(d: Document, corners: list[list[float]] | None) -> None:
+    """原本から補正済み画像を作り直す(DBのコミットは呼び出し側)。"""
+    used, out = scan.process(str(config.STORAGE_DIR / d.file_path), corners)
+    new_rel = storage.save_processed(d.file_path, out)
+    storage.write_thumb(new_rel, d.thumb_path)
+    d.processed_path = new_rel
+    d.corners = json.dumps(used)
+    d.scan_status = "done"
+    d.rev += 1
+
+
+def run_pipeline(doc_id: int) -> None:
+    """アップロード後の非同期処理: 自動クロップ・色補正 → OCR。"""
+    db = SessionLocal()
+    try:
+        d = db.get(Document, doc_id)
+        if not d:
+            return
+        try:
+            apply_scan(d, None)
+        except Exception:
+            d.scan_status = "failed"
+        db.commit()
+    finally:
+        db.close()
+    run_ocr(doc_id)
 
 
 @router.post("", response_model=DocumentOut, status_code=201)
@@ -82,7 +112,7 @@ async def upload(
     )
     db.add(doc)
     db.commit()
-    background.add_task(run_ocr, doc.id)
+    background.add_task(run_pipeline, doc.id)
     return _out(doc)
 
 
@@ -138,6 +168,21 @@ def update_document(doc_id: int, body: DocumentPatch, db: Session = Depends(get_
     return _out(d, with_text=True)
 
 
+@router.post("/{doc_id}/scan", response_model=DocumentOut)
+def rescan(doc_id: int, body: ScanIn, background: BackgroundTasks, db: Session = Depends(get_db)):
+    d = _get(db, doc_id)
+    try:
+        apply_scan(d, body.corners)
+    except Exception:
+        d.scan_status = "failed"
+        db.commit()
+        raise HTTPException(500, "scan failed")
+    d.ocr_status = "pending"
+    db.commit()
+    background.add_task(run_ocr, d.id)
+    return _out(d, with_text=True)
+
+
 @router.post("/{doc_id}/ocr", response_model=DocumentOut)
 def retry_ocr(doc_id: int, background: BackgroundTasks, db: Session = Depends(get_db)):
     d = _get(db, doc_id)
@@ -150,19 +195,21 @@ def retry_ocr(doc_id: int, background: BackgroundTasks, db: Session = Depends(ge
 @router.delete("/{doc_id}", status_code=204)
 def delete_document(doc_id: int, db: Session = Depends(get_db)):
     d = _get(db, doc_id)
-    paths = (d.file_path, d.thumb_path)
+    paths = tuple(p for p in (d.file_path, d.thumb_path, d.processed_path) if p)
     db.delete(d)
     db.commit()
     storage.remove(*paths)
 
 
 @router.get("/{doc_id}/file")
-def get_file(doc_id: int, download: bool = False, db: Session = Depends(get_db)):
+def get_file(doc_id: int, download: bool = False, original: bool = False, db: Session = Depends(get_db)):
     d = _get(db, doc_id)
-    ext = d.file_path.rsplit(".", 1)[-1]
+    rel = d.file_path if original or not d.processed_path else d.processed_path
+    mime = d.mime if rel == d.file_path else "image/jpeg"
+    ext = rel.rsplit(".", 1)[-1]
     base = d.title.replace("/", "_")
     return FileResponse(
-        config.STORAGE_DIR / d.file_path, media_type=d.mime,
+        config.STORAGE_DIR / rel, media_type=mime,
         filename=f"{base}.{ext}" if download else None,
         content_disposition_type="attachment" if download else "inline",
     )

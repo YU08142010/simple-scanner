@@ -4,7 +4,7 @@ from fastapi import FastAPI
 
 from . import config
 from .db import Base, engine, ensure_columns
-from .routes import directories, documents
+from .routes import detect, directories, documents
 
 
 @asynccontextmanager
@@ -21,6 +21,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(lifespan=lifespan)
 app.include_router(directories.router, prefix="/api")
 app.include_router(documents.router, prefix="/api")
+app.include_router(detect.router, prefix="/api")
 
 
 @app.get("/api/health")

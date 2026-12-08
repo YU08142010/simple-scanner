@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, Dir, Doc } from "./api";
+import Camera from "./Camera";
+import { Settings, loadSettings, saveSettings, strength } from "./settings";
 
 type Pt = [number, number];
 const FULL: Pt[] = [[0, 0], [1, 0], [1, 1], [0, 1]];
@@ -44,8 +46,17 @@ export default function App() {
   const [open, setOpen] = useState<number | null>(null);
   const [menu, setMenu] = useState(false);
   const [error, setError] = useState("");
-  const camera = useRef<HTMLInputElement>(null);
+  const [settings, setSettings] = useState<Settings>(loadSettings);
+  const [showSettings, setShowSettings] = useState(false);
+  const [camera, setCamera] = useState<{ armed: boolean } | null>(null);
+  const [shootDir, setShootDir] = useState<number | null>(null);
+  const [confirm, setConfirm] = useState<number | null>(null);
   const picker = useRef<HTMLInputElement>(null);
+
+  const changeSettings = (v: Settings) => {
+    setSettings(v);
+    saveSettings(v);
+  };
 
   const flat = useMemo(() => flatten(dirs), [dirs]);
   const curDir = dirs.find((d) => d.id === cur) ?? null;
@@ -80,7 +91,7 @@ export default function App() {
 
   const onFiles = async (files: FileList | null) => {
     if (!files) return;
-    for (const f of Array.from(files)) await run(() => api.upload(f, cur));
+    for (const f of Array.from(files)) await run(() => api.upload(f, cur, strength(settings)));
     await loadDocs();
   };
 
@@ -145,9 +156,16 @@ export default function App() {
             ☰
           </button>
           <input type="search" placeholder="検索" value={q} onChange={(e) => setQ(e.target.value)} />
-          <button onClick={() => camera.current?.click()}>撮影</button>
+          <button
+            onClick={() => {
+              setShootDir(cur);
+              setCamera({ armed: true });
+            }}
+          >
+            撮影
+          </button>
           <button onClick={() => picker.current?.click()}>追加</button>
-          <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={(e) => (onFiles(e.target.files), (e.target.value = ""))} />
+          <button onClick={() => setShowSettings(true)}>設定</button>
           <input ref={picker} type="file" accept="image/*" multiple hidden onChange={(e) => (onFiles(e.target.files), (e.target.value = ""))} />
         </header>
 
@@ -197,10 +215,50 @@ export default function App() {
         </div>
       </main>
 
+      {showSettings && <SettingsPanel value={settings} onChange={changeSettings} onClose={() => setShowSettings(false)} />}
+
+      {camera && (
+        <Camera
+          settings={settings}
+          dirs={flat}
+          folder={shootDir}
+          armed={camera.armed}
+          onFolder={setShootDir}
+          onClose={() => {
+            setCamera(null);
+            loadDocs();
+          }}
+          onCaptured={(id) => {
+            setCamera(null);
+            setConfirm(id);
+          }}
+        />
+      )}
+
+      {confirm !== null && (
+        <Detail
+          id={confirm}
+          dirs={flat}
+          settings={settings}
+          confirm={{
+            onDone: () => {
+              setConfirm(null);
+              loadDocs();
+              loadDirs();
+              if (settings.continuous) setCamera({ armed: false });
+            },
+          }}
+          onClose={() => {}}
+          onChanged={loadDocs}
+          onTag={() => {}}
+        />
+      )}
+
       {open !== null && (
         <Detail
           id={open}
           dirs={flat}
+          settings={settings}
           onClose={() => setOpen(null)}
           onChanged={loadDocs}
           onTag={(t) => {
@@ -217,11 +275,13 @@ export default function App() {
 function Detail(props: {
   id: number;
   dirs: Flat[];
+  settings: Settings;
+  confirm?: { onDone: () => void };
   onClose: () => void;
   onChanged: () => void;
   onTag: (t: string) => void;
 }) {
-  const { id, dirs, onClose, onChanged, onTag } = props;
+  const { id, dirs, settings, confirm, onClose, onChanged, onTag } = props;
   const [doc, setDoc] = useState<Doc | null>(null);
   const [title, setTitle] = useState("");
   const [tags, setTags] = useState("");
@@ -262,7 +322,7 @@ function Detail(props: {
     try {
       setError("");
       setBusy(true);
-      setDoc(await api.rescan(id, corners));
+      setDoc(await api.rescan(id, corners, strength(settings)));
       setShowOrig(false);
       setEditing(false);
       onChanged();
@@ -274,26 +334,40 @@ function Detail(props: {
   };
 
   const remove = async () => {
-    if (!window.confirm("削除")) return;
+    if (!confirm && !window.confirm("削除")) return;
     await api.deleteDoc(id);
     onChanged();
-    onClose();
+    if (confirm) confirm.onDone();
+    else onClose();
   };
 
   if (!doc) return null;
   const tagList = () => tags.split(",").map((t) => t.trim()).filter(Boolean);
 
   return (
-    <div className="modal" onClick={onClose}>
+    <div className="modal" onClick={confirm ? undefined : onClose}>
       <div className="panel" onClick={(e) => e.stopPropagation()}>
         <div className="panel-head">
-          <button onClick={onClose}>閉じる</button>
-          <a className="btn" href={api.fileUrl(id, { download: true, original: showOrig })}>
-            ダウンロード
-          </a>
-          <button className="danger" onClick={remove}>
-            削除
-          </button>
+          {confirm ? (
+            <>
+              <button className="primary" onClick={confirm.onDone}>
+                保存
+              </button>
+              <button className="danger" onClick={remove}>
+                破棄
+              </button>
+            </>
+          ) : (
+            <>
+              <button onClick={onClose}>閉じる</button>
+              <a className="btn" href={api.fileUrl(id, { download: true, original: showOrig })}>
+                ダウンロード
+              </a>
+              <button className="danger" onClick={remove}>
+                削除
+              </button>
+            </>
+          )}
         </div>
         {error && <div className="error">{error}</div>}
         {editing ? (
@@ -318,7 +392,9 @@ function Detail(props: {
                   </button>
                 </>
               )}
-              <button onClick={() => setEditing(true)}>切り取り</button>
+              <button disabled={doc.scan_status === "pending"} onClick={() => setEditing(true)}>
+                切り取り
+              </button>
             </div>
             <a href={api.fileUrl(id, { original: showOrig, rev: doc.rev })} target="_blank" rel="noreferrer">
               <img className="full" src={api.fileUrl(id, { original: showOrig, rev: doc.rev })} alt="" />
@@ -430,5 +506,42 @@ function CornerEditor(props: {
         ))}
       </div>
     </>
+  );
+}
+
+function SettingsPanel(props: { value: Settings; onChange: (v: Settings) => void; onClose: () => void }) {
+  const { value, onChange, onClose } = props;
+  const set = <K extends keyof Settings>(k: K, v: Settings[K]) => onChange({ ...value, [k]: v });
+  return (
+    <div className="modal" onClick={onClose}>
+      <div className="panel" onClick={(e) => e.stopPropagation()}>
+        <div className="panel-head">
+          <button onClick={onClose}>閉じる</button>
+        </div>
+        <label>
+          検出
+          <select value={value.detect} onChange={(e) => set("detect", e.target.value as Settings["detect"])}>
+            <option value="server">サーバー</option>
+            <option value="device">端末</option>
+          </select>
+        </label>
+        <label className="row">
+          <input type="checkbox" checked={value.auto} onChange={(e) => set("auto", e.target.checked)} />
+          自動シャッター
+        </label>
+        <label className="row">
+          <input type="checkbox" checked={value.continuous} onChange={(e) => set("continuous", e.target.checked)} />
+          連続撮影
+        </label>
+        <label>
+          彩度 {value.saturation}
+          <input type="range" min={0} max={100} value={value.saturation} onChange={(e) => set("saturation", Number(e.target.value))} />
+        </label>
+        <label>
+          コントラスト {value.contrast}
+          <input type="range" min={0} max={100} value={value.contrast} onChange={(e) => set("contrast", Number(e.target.value))} />
+        </label>
+      </div>
+    </div>
   );
 }

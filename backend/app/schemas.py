@@ -1,6 +1,6 @@
 from datetime import date, datetime
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class DirectoryIn(BaseModel):
@@ -49,6 +49,8 @@ class DocumentOut(BaseModel):
 
 class ScanIn(BaseModel):
     corners: list[list[float]] | None = None  # None なら自動検出
+    saturation: float | None = Field(None, ge=0, le=1)  # None なら既定値
+    contrast: float | None = Field(None, ge=0, le=1)
 
     @field_validator("corners")
     @classmethod

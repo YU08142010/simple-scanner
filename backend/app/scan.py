@@ -8,6 +8,7 @@ from PIL import Image, ImageOps
 
 FULL = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
 MAX_SIDE = 3500
+INSET = 0.99  # 検出した四隅を中心へ寄せる割合
 
 
 def load_bgr(path: str) -> np.ndarray:
@@ -108,6 +109,7 @@ def detect_corners(img: np.ndarray) -> list[list[float]] | None:
         quad = _quad_from_mask(m, 0.15 * total, 0.985 * total)
         if quad is not None:
             q = order_points(quad) / np.array([sw, sh], dtype=np.float32)
+            q = q.mean(axis=0) + (q - q.mean(axis=0)) * INSET  # 輪郭を膨らませた分、机が縁に写らないよう内側へ寄せる
             return np.clip(q, 0, 1).round(4).tolist()
     return None
 
@@ -125,8 +127,9 @@ def warp(img: np.ndarray, corners: list[list[float]]) -> np.ndarray:
     return cv2.warpPerspective(img, m, (out_w, out_h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
 
 
-def enhance(img: np.ndarray) -> np.ndarray:
-    """影・ムラ・色かぶりを除いて背景を白に揃える(カラーは維持)。"""
+def enhance(img: np.ndarray, saturation: float = 0.0, contrast: float = 0.0) -> np.ndarray:
+    """影・ムラ・色かぶりを除いて背景を白に揃える(カラーは維持)。
+    saturation: 彩度を上げる強さ(0〜1)。contrast: 文字や線を濃くする強さ(0〜1)。"""
     h, w = img.shape[:2]
     f = 0.25 if max(h, w) > 800 else 1.0
     small = cv2.resize(img, None, fx=f, fy=f, interpolation=cv2.INTER_AREA) if f != 1.0 else img
@@ -138,12 +141,40 @@ def enhance(img: np.ndarray) -> np.ndarray:
     out = np.clip(img.astype(np.float32) / np.maximum(bg, 1.0) * 255.0, 0, 255)
     gray = out.mean(axis=2)
     lo = float(np.percentile(gray, 1))
-    out = np.clip((out - lo) * 255.0 / max(255.0 - lo, 1.0), 0, 255)
-    return out.astype(np.uint8)
+    out = np.clip((out - lo) * 255.0 / max(255.0 - lo, 1.0), 0, 255).astype(np.uint8)
+    contrast = min(max(contrast, 0.0), 1.0)
+    saturation = min(max(saturation, 0.0), 1.0)
+    if contrast > 0:  # 白(255)は保ったまま暗い部分を締める
+        gamma = 1.0 + contrast * 1.2
+        lut = (255.0 * (np.arange(256) / 255.0) ** gamma).astype(np.uint8)
+        out = cv2.LUT(out, lut)
+    if saturation > 0:
+        hsv = cv2.cvtColor(out, cv2.COLOR_BGR2HSV).astype(np.float32)
+        hsv[..., 1] = np.clip(hsv[..., 1] * (1.0 + saturation * 1.5), 0, 255)
+        out = cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2BGR)
+    return out
 
 
-def process(path: str, corners: list[list[float]] | None) -> tuple[list[list[float]], np.ndarray]:
+def sharpness(img: np.ndarray, corners: list[list[float]] | None = None) -> float:
+    """ピントの合い具合(ラプラシアンの分散)。用紙の範囲があればその内側で測る。"""
+    h, w = img.shape[:2]
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    if corners:
+        p = np.array(corners, dtype=np.float32) * [w, h]
+        x0, y0 = np.maximum(p.min(axis=0), 0).astype(int)
+        x1, y1 = np.minimum(p.max(axis=0), [w, h]).astype(int)
+        if x1 - x0 > 16 and y1 - y0 > 16:
+            gray = gray[y0:y1, x0:x1]
+    return float(cv2.Laplacian(gray, cv2.CV_64F).var())
+
+
+def process(
+    path: str,
+    corners: list[list[float]] | None,
+    saturation: float = 0.0,
+    contrast: float = 0.0,
+) -> tuple[list[list[float]], np.ndarray]:
     """corners が None なら自動検出(失敗時は画像全体)。(使った角, 補正済み画像) を返す。"""
     img = load_bgr(path)
     used = corners or detect_corners(img) or [list(p) for p in FULL]
-    return used, enhance(warp(img, used))
+    return used, enhance(warp(img, used), saturation, contrast)

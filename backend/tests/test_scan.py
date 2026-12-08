@@ -1,4 +1,5 @@
 import io
+import json
 
 import cv2
 import numpy as np
@@ -111,3 +112,51 @@ def test_full_frame_quad_is_rejected():
     assert scan._is_full_frame(q, 1000, 750)
     inner = np.array([[150, 100], [900, 110], [890, 650], [140, 640]], dtype=np.float32)
     assert not scan._is_full_frame(inner, 1000, 750)
+
+
+def _chroma(img):
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    return float(hsv[..., 1].mean())
+
+
+def test_enhance_strength_params():
+    img = scan.warp(synthetic_photo(), PAPER.tolist())
+    base = scan.enhance(img)
+    assert _chroma(scan.enhance(img, saturation=1.0)) > _chroma(base) * 1.2  # 背景は白のままなので平均の伸びは控えめ
+    # コントラストは暗い部分を締め、白は保つ
+    dark = scan.enhance(img, contrast=1.0)
+    assert dark.mean() < base.mean() and dark.max() >= 250
+    # 範囲外の値は丸められる(例外にならない)
+    assert scan.enhance(img, saturation=5, contrast=-3).shape == img.shape
+
+
+def test_detect_endpoint_returns_corners_and_sharpness(client):
+    buf = io.BytesIO()
+    small = cv2.resize(synthetic_photo(), (480, 640))
+    Image.fromarray(cv2.cvtColor(small, cv2.COLOR_BGR2RGB)).save(buf, "JPEG")
+    r = client.post("/api/detect", files={"file": ("f.jpg", buf.getvalue(), "image/jpeg")})
+    body = r.json()
+    assert r.status_code == 200 and np.abs(np.array(body["corners"]) - PAPER).max() < 0.03
+    assert body["sharpness"] > 0
+    # ぼかすとピントの値が下がる
+    blur = cv2.GaussianBlur(small, (0, 0), 6)
+    buf2 = io.BytesIO()
+    Image.fromarray(cv2.cvtColor(blur, cv2.COLOR_BGR2RGB)).save(buf2, "JPEG")
+    r2 = client.post("/api/detect", files={"file": ("f.jpg", buf2.getvalue(), "image/jpeg")})
+    assert r2.json()["sharpness"] < body["sharpness"] * 0.5
+    assert client.post("/api/detect", files={"file": ("a.txt", b"x", "text/plain")}).status_code == 415
+
+
+def test_upload_accepts_corners_and_strength(client):
+    buf = io.BytesIO()
+    Image.fromarray(cv2.cvtColor(synthetic_photo(), cv2.COLOR_BGR2RGB)).save(buf, "JPEG")
+    manual = json.dumps([[0.0, 0.0], [1.0, 0.0], [1.0, 0.5], [0.0, 0.5]])
+    r = client.post(
+        "/api/documents",
+        files={"file": ("p.jpg", buf.getvalue(), "image/jpeg")},
+        data={"corners": manual, "saturation": "0.9", "contrast": "0.9"},
+    )
+    doc = client.get(f"/api/documents/{r.json()['id']}").json()
+    assert doc["corners"] == json.loads(manual)  # 画面で検出した角をそのまま使う
+    bad = client.post("/api/documents", files={"file": ("p.jpg", buf.getvalue(), "image/jpeg")}, data={"saturation": "3"})
+    assert bad.status_code == 422

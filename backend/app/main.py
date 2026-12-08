@@ -1,8 +1,11 @@
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+import asyncio
 
-from . import config
+from fastapi import FastAPI, Request
+from fastapi.responses import StreamingResponse
+
+from . import config, events
 from .db import Base, engine, ensure_columns
 from .routes import detect, directories, documents, update
 
@@ -24,6 +27,36 @@ app.include_router(directories.router, prefix="/api")
 app.include_router(documents.router, prefix="/api")
 app.include_router(detect.router, prefix="/api")
 app.include_router(update.router, prefix="/api")
+
+
+@app.middleware("http")
+async def notify_changes(request: Request, call_next):
+    response = await call_next(request)
+    if request.method != "GET" and response.status_code < 400 and request.url.path.startswith(("/api/documents", "/api/directories")):
+        events.publish()
+    return response
+
+
+@app.get("/api/events")
+async def stream_events(request: Request):
+    sub = events.subscribe()
+    q = sub[1]
+
+    async def gen():
+        try:
+            yield "retry: 3000\n\n"
+            while not await request.is_disconnected():
+                try:
+                    await asyncio.wait_for(q.get(), timeout=15)
+                    yield "data: change\n\n"
+                except asyncio.TimeoutError:
+                    yield ": ping\n\n"
+        finally:
+            events.unsubscribe(sub)
+
+    return StreamingResponse(
+        gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+    )
 
 
 @app.get("/api/health")

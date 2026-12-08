@@ -92,7 +92,6 @@ export default function App() {
       localStorage.setItem("simple-scanner.expanded", JSON.stringify([...n]));
       return n;
     });
-  const hasChildren = useMemo(() => new Set(dirs.map((d) => d.parent_id).filter((x): x is number => x !== null)), [dirs]);
   const visible = useMemo(() => {
     const parent = new Map(dirs.map((d) => [d.id, d.parent_id]));
     return flat.filter(({ dir }) => {
@@ -103,7 +102,6 @@ export default function App() {
   const clickDir = (id: number) => {
     const selected = cur === id && !searching && !trashView;
     select(id);
-    if (!hasChildren.has(id)) return;
     // 選んでいないフォルダは開く。すでに選んでいるフォルダは、開閉を切り替える
     setOpenDirs((cur) => {
       const n = new Set(cur);
@@ -265,7 +263,7 @@ export default function App() {
           <Icon name="home" size={18} />
         </button>
         {visible.map(({ dir, depth }) => {
-          const isOpen = hasChildren.has(dir.id) ? expanded.has(dir.id) : cur === dir.id && !searching && !trashView;
+          const isOpen = expanded.has(dir.id);
           return (
             <button
               key={dir.id}

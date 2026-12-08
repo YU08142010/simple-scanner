@@ -42,6 +42,14 @@ simple-scanner/
   README.ja.md
 ```
 
+## Updating
+
+On the server, run:
+
+```
+cd ~/simple-scanner && git pull && docker compose up -d --build
+```
+
 ## License
 
 Licensed under the Apache License 2.0. See [LICENSE](LICENSE).

@@ -42,6 +42,14 @@ simple-scanner/
   README.ja.md
 ```
 
+## 更新
+
+サーバー上で次を実行します。
+
+```
+cd ~/simple-scanner && git pull && docker compose up -d --build
+```
+
 ## ライセンス
 
 Apache License 2.0 です。詳細は [LICENSE](LICENSE) を参照してください。

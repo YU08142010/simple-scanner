@@ -15,7 +15,7 @@ router = APIRouter(tags=["update"])
 GITHUB_REPO = os.getenv("GITHUB_REPO", "YU08142010/simple-scanner")
 UPDATER_URL = os.getenv("UPDATER_URL", "")
 UPDATER_TOKEN = os.getenv("UPDATER_TOKEN", "")
-CHECK_INTERVAL_SEC = 6 * 3600
+CHECK_INTERVAL_SEC = 3600
 
 _state: dict = {"latest": None, "url": None, "checked_at": None, "error": None}
 _lock = threading.Lock()

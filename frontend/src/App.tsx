@@ -61,6 +61,7 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [camera, setCamera] = useState<{ armed: boolean; mode: "single" | "multi"; docId?: number } | null>(null);
   const [trashView, setTrashView] = useState(false);
+  const [updateLatest, setUpdateLatest] = useState<string | null>(null); // 更新できる新しい版があるとき、その版
   const [picked, setPicked] = useState<Set<number> | null>(null); // 選択中の書類(選択モードでないときは null)
   const [queued, setQueued] = useState(0);
   const [confirmMode, setConfirmMode] = useState<"single" | "multi">("single");
@@ -157,6 +158,20 @@ export default function App() {
       clearTimeout(timer);
       es.close();
       document.removeEventListener("visibilitychange", visible);
+    };
+  }, []);
+
+  // 新しい版があるか、サーバーが確認した結果を定期的に見る(サーバー自身は約1時間ごとにGitHubを確認する)
+  useEffect(() => {
+    const look = () =>
+      api.version().then((v) => setUpdateLatest(v.update_available && v.can_update ? v.latest : null)).catch(() => {});
+    look();
+    const t = setInterval(look, 5 * 60 * 1000);
+    const vis = () => document.visibilityState === "visible" && look();
+    document.addEventListener("visibilitychange", vis);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", vis);
     };
   }, []);
 
@@ -312,8 +327,14 @@ export default function App() {
               <Icon name="cloudoff" /> {queued}
             </button>
           )}
-          <button onClick={() => setShowSettings(true)} title={t("settings")} aria-label={t("settings")}>
+          <button
+            className="withdot"
+            onClick={() => setShowSettings(true)}
+            title={updateLatest ? t("update_to")(updateLatest) : t("settings")}
+            aria-label={t("settings")}
+          >
             <Icon name="gear" />
+            {updateLatest && <span className="dot" />}
           </button>
           <input ref={picker} type="file" accept="image/*" multiple hidden onChange={(e) => (onFiles(e.target.files), (e.target.value = ""))} />
         </header>
@@ -849,58 +870,88 @@ function SettingsPanel(props: { value: Settings; onChange: (v: Settings) => void
     }
   };
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => onChange({ ...value, [k]: v });
+  const seg = <T extends string>(items: { v: T; label: string }[], cur: T, onPick: (v: T) => void) => (
+    <div className="seg">
+      {items.map((i) => (
+        <button key={i.v} className={cur === i.v ? "on" : ""} onClick={() => onPick(i.v)}>
+          {i.label}
+        </button>
+      ))}
+    </div>
+  );
+  const toggle = (label: string, on: boolean, onPick: (v: boolean) => void) => (
+    <label className="srow">
+      <span>{label}</span>
+      <input type="checkbox" className="switch" checked={on} onChange={(e) => onPick(e.target.checked)} />
+    </label>
+  );
   return (
     <div className="modal" onClick={onClose}>
-      <div className="panel" onClick={(e) => e.stopPropagation()}>
-        <div className="panel-head">
-          <button onClick={onClose} title={t("close")} aria-label={t("close")}><Icon name="x" /></button>
-        </div>
-        <label>
-          {t("detect")}
-          <select value={value.detect} onChange={(e) => set("detect", e.target.value as Settings["detect"])}>
-            <option value="server">{t("server")}</option>
-            <option value="device">{t("device")}</option>
-          </select>
-        </label>
-        <label className="row">
-          <input type="checkbox" checked={value.auto} onChange={(e) => set("auto", e.target.checked)} />
-          {t("auto_shutter")}
-        </label>
-        <label className="row">
-          <input type="checkbox" checked={value.continuous} onChange={(e) => set("continuous", e.target.checked)} />
-          {t("continuous")}
-        </label>
-        <div className="field">
-          <span>{t("color")}</span>
-          <div className="seg">
-            {(Object.keys(COLORS) as Color[]).map((c) => (
-              <button key={c} className={value.color === c ? "on" : ""} onClick={() => set("color", c)}>
-                {t(c)}
-              </button>
-            ))}
-          </div>
-        </div>
-        <label>
-          {t("language")}
-          <select value={value.lang} onChange={(e) => set("lang", e.target.value as Settings["lang"])}>
-            <option value="auto">{t("lang_auto")}</option>
-            <option value="ja">日本語</option>
-            <option value="en">English</option>
-          </select>
-        </label>
-        <div className="version">
-          <span>v{ver?.current ?? ""}</span>
-          <button onClick={recheck} disabled={updating} title={t("check")} aria-label={t("check")}>
-            <Icon name="refresh" />
+      <div className="panel settings" onClick={(e) => e.stopPropagation()}>
+        <div className="panel-head settings-head">
+          <button onClick={onClose} title={t("close")} aria-label={t("close")}>
+            <Icon name="x" />
           </button>
-          {ver?.update_available && ver.can_update && (
-            <button className="primary" onClick={startUpdate} disabled={updating}>
-              {updating ? "…" : t("update_to")(ver.latest ?? "")}
-            </button>
-          )}
-          {ver?.update_available && !ver.can_update && <span>v{ver.latest}</span>}
+          <h2>{t("settings")}</h2>
         </div>
-        {verError && <div className="error">{verError}</div>}
+
+        <section>
+          <h3>{t("shoot")}</h3>
+          <div className="group">
+            {toggle(t("auto_shutter"), value.auto, (v) => set("auto", v))}
+            {toggle(t("continuous"), value.continuous, (v) => set("continuous", v))}
+            <div className="srow">
+              <span>{t("detect")}</span>
+              {seg(
+                [{ v: "server", label: t("server") }, { v: "device", label: t("device") }] as { v: Settings["detect"]; label: string }[],
+                value.detect,
+                (v) => set("detect", v),
+              )}
+            </div>
+          </div>
+        </section>
+
+        <section>
+          <h3>{t("color")}</h3>
+          <div className="group">
+            <div className="srow">
+              {seg((Object.keys(COLORS) as Color[]).map((c) => ({ v: c, label: t(c) })), value.color, (v) => set("color", v))}
+            </div>
+          </div>
+        </section>
+
+        <section>
+          <h3>{t("language")}</h3>
+          <div className="group">
+            <div className="srow">
+              {seg(
+                [{ v: "auto", label: t("lang_auto") }, { v: "ja", label: "日本語" }, { v: "en", label: "English" }] as { v: Settings["lang"]; label: string }[],
+                value.lang,
+                (v) => set("lang", v),
+              )}
+            </div>
+          </div>
+        </section>
+
+        <section>
+          <div className="group">
+            <div className="srow">
+              <span className="ver">v{ver?.current ?? ""}</span>
+              <span className="actions">
+                {ver?.update_available && ver.can_update && (
+                  <button className="primary" onClick={startUpdate} disabled={updating}>
+                    {updating ? "…" : t("update_to")(ver.latest ?? "")}
+                  </button>
+                )}
+                {ver?.update_available && !ver.can_update && <span>v{ver.latest}</span>}
+                <button onClick={recheck} disabled={updating} title={t("check")} aria-label={t("check")}>
+                  <Icon name="refresh" />
+                </button>
+              </span>
+            </div>
+          </div>
+          {verError && <div className="error">{verError}</div>}
+        </section>
       </div>
     </div>
   );

@@ -113,12 +113,33 @@ export default function App() {
     return () => clearTimeout(t);
   }, [loadDocs, q]);
 
-  // OCR中の書類がある間は定期的に更新
+  // 他の端末での変更をリアルタイムに反映する(SSE)。接続し直したときと、タブに戻ったときも取り直す
+  const reload = useRef(() => {});
+  reload.current = () => {
+    loadDirs();
+    loadDocs();
+  };
   useEffect(() => {
-    if (!docs.some((d) => d.ocr_status === "pending")) return;
-    const t = setInterval(loadDocs, 3000);
-    return () => clearInterval(t);
-  }, [docs, loadDocs]);
+    let timer = 0;
+    const soon = () => {
+      clearTimeout(timer);
+      timer = window.setTimeout(() => reload.current(), 150);
+    };
+    const es = new EventSource("/api/events");
+    let opened = false;
+    es.onopen = () => {
+      if (opened) soon();
+      opened = true;
+    };
+    es.onmessage = soon;
+    const visible = () => document.visibilityState === "visible" && soon();
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      clearTimeout(timer);
+      es.close();
+      document.removeEventListener("visibilitychange", visible);
+    };
+  }, []);
 
   const onFiles = async (files: FileList | null) => {
     if (!files) return;

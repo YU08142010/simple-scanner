@@ -7,7 +7,7 @@ from PIL import UnidentifiedImageError
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from .. import config, ocr, scan, storage
+from .. import config, events, ocr, scan, storage
 from ..db import SessionLocal, get_db
 from ..models import Directory, Document
 from ..schemas import DocumentOut, DocumentPatch, ScanIn
@@ -71,6 +71,7 @@ def run_ocr(doc_id: int) -> None:
         db.commit()
     finally:
         db.close()
+    events.publish()
 
 
 def _strength(saturation: float | None, contrast: float | None) -> tuple[float, float]:
@@ -116,6 +117,7 @@ def run_pipeline(
         db.commit()
     finally:
         db.close()
+    events.publish()
     run_ocr(doc_id)
 
 

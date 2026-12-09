@@ -197,3 +197,27 @@ input.switch:checked::after { transform: translateX(18px); }
 @keyframes spin { to { transform: rotate(360deg); } }
 .spinning svg, .updating svg { animation: spin 1s linear infinite; }
 .updating { display: inline-flex; align-items: center; gap: 6px; color: #2563eb; font-size: 14px; }
+
+/* 画面いっぱいに使う(編集・設定)。PCでは横幅を活かして並べる */
+.modal { background: #fff; }
+.panel { width: 100%; }
+.panel.settings { background: #f3f4f6; align-items: center; padding: 16px; }
+.panel.settings > * { width: 100%; max-width: 560px; }
+.detail-body { display: flex; flex-direction: column; gap: 10px; }
+.detail-main, .detail-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+@media (min-width: 900px) {
+  .panel.detail { padding: 16px 32px; overflow: hidden; }
+  .detail-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 32px; align-items: start; }
+  .detail-main, .detail-side { max-height: 100%; overflow-y: auto; padding-bottom: 24px; }
+  .detail-body { height: calc(100vh - 100px); }
+  .detail-main .full { max-width: 860px; margin: 0 auto; }
+  .detail-main .editor-pad { max-width: 860px; margin: 0 auto; }
+  .detail-main .panel-head { flex-wrap: wrap; }
+  .pv-bottom { gap: 20px; }
+  .pv-pages { padding: 64px 0 80px; }
+  .pv-pages img { width: auto; max-width: min(900px, 100%); max-height: calc(100vh - 160px); min-height: 0; margin: 0 auto 24px; }
+}
+.pv-bottom { justify-content: center; gap: 16px; }
+.pv-pages { padding: 56px 0 72px; }
+.pv-sheet { max-width: 640px; margin: 0 auto; }
+.panel.settings { width: 100%; }

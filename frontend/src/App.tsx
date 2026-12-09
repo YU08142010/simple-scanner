@@ -821,7 +821,7 @@ function Detail(props: {
 
   return (
     <div className="modal" onClick={confirm ? undefined : onClose}>
-      <div className="panel" onClick={(e) => e.stopPropagation()}>
+      <div className="panel detail" onClick={(e) => e.stopPropagation()}>
         <div className="panel-head">
           {confirm ? (
             <>
@@ -847,6 +847,8 @@ function Detail(props: {
           )}
         </div>
         {error && <div className="error">{error}</div>}
+        <div className="detail-body">
+        <div className="detail-main">
         {editPage ? (
           <CornerEditor
             page={editPage}
@@ -897,6 +899,8 @@ function Detail(props: {
             ))}
           </>
         )}
+        </div>
+        <div className="detail-side">
         <label>
           {t("title")}
           <input value={title} onChange={(e) => setTitle(e.target.value)} onBlur={() => title.trim() && title !== doc.title && save({ title })} />
@@ -985,6 +989,8 @@ function Detail(props: {
           )}
           <textarea readOnly value={doc.ocr_status === "pending" ? "…" : doc.ocr_text} rows={8} />
         </label>
+        </div>
+        </div>
       </div>
     </div>
   );

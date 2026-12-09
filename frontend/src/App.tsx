@@ -82,6 +82,7 @@ export default function App() {
   const [confirm, setConfirm] = useState<number | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const [menuDoc, setMenuDoc] = useState<MenuTarget | null>(null);
+  const [menuTree, setMenuTree] = useState(false); // メニューをサイドバーのツリーから開いたか(ゴミ箱の一覧ではない)
   const [menuDir, setMenuDir] = useState<FolderTarget | null>(null);
   const press = useLongPress();
 
@@ -387,7 +388,12 @@ export default function App() {
                           ) : (
                             <span className="node-toggle" />
                           )}
-                          <button className="node doc" onClick={() => openFromTree(d.id)} title={d.title}>
+                          <button
+                            className="node doc"
+                            onClick={() => press.clicked() && openFromTree(d.id)}
+                            title={d.title}
+                            {...press.bind((x, y) => (setMenuTree(true), setMenuDoc({ doc: d, x, y })), true)}
+                          >
                             <img src={api.thumbUrl(d.id, d.rev)} alt="" loading="lazy" />
                             <span>{d.title}</span>
                             {many && <small>{d.pages.length}</small>}
@@ -400,7 +406,8 @@ export default function App() {
                               key={p.id}
                               className="node doc"
                               style={{ paddingLeft: 12 + (depth + 3) * 16 }}
-                              onClick={() => openFromTree(d.id, p.id)}
+                              onClick={() => press.clicked() && openFromTree(d.id, p.id)}
+                              {...press.bind((x, y) => (setMenuTree(true), setMenuDoc({ doc: d, x, y })), true)}
                             >
                               <img src={api.pageThumbUrl(d.id, p.id, p.rev)} alt="" loading="lazy" />
                               <span>{i + 1}</span>
@@ -567,7 +574,7 @@ export default function App() {
               key={d.id}
               className={picked?.has(d.id) ? "card picked" : "card"}
               onClick={() => press.clicked() && (picked ? toggle(d.id) : setView({ id: d.id }))}
-              {...press.bind((x, y) => setMenuDoc({ doc: d, x, y }))}
+              {...press.bind((x, y) => (setMenuTree(false), setMenuDoc({ doc: d, x, y })))}
             >
               <img src={api.thumbUrl(d.id, d.rev)} alt="" loading="lazy" />
               <span className="title">{d.title}</span>
@@ -601,8 +608,11 @@ export default function App() {
       {menuDoc && (
         <DocMenu
           target={menuDoc}
-          trash={trashView}
-          onSelect={() => setPicked(new Set([menuDoc.doc.id]))}
+          trash={trashView && !menuTree}
+          onSelect={() => {
+            if (menuTree) select(menuDoc.doc.directory_id); // 一覧に出ているフォルダで選ぶ
+            setPicked(new Set([menuDoc.doc.id]));
+          }}
           onRestore={() => run(async () => (await api.restoreDoc(menuDoc.doc.id), loadDocs()))}
           folders={flat.map(({ dir, depth }) => ({ id: dir.id, name: dir.name, depth }))}
           onClose={() => setMenuDoc(null)}
@@ -619,7 +629,7 @@ export default function App() {
             a.click();
           }}
           onDelete={() => {
-            ask(menuDoc.doc.title).then((ok) => { if (ok) run(async () => (await api.deleteDoc(menuDoc.doc.id, trashView), loadDocs(), loadDirs())); });
+            ask(menuDoc.doc.title).then((ok) => { if (ok) run(async () => (await api.deleteDoc(menuDoc.doc.id, trashView && !menuTree), loadDocs(), loadDirs())); });
           }}
         />
       )}

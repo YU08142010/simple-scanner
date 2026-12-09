@@ -235,8 +235,8 @@ input.switch:checked::after { transform: translateX(18px); }
   .pv-sheet dl { grid-column: 1; align-content: start; margin: 0; font-size: 15px; }
   .pv-sheet pre { grid-column: 2; height: 100%; overflow-y: auto; font-size: 14px; }
 
-  .panel.settings { display: block; columns: 380px; column-gap: 32px; padding: 24px 32px; }
-  .panel.settings > * { max-width: none; width: auto; margin: 0 0 24px; break-inside: avoid; }
-  .panel.settings > .settings-head, .panel.settings > .error { column-span: all; }
+  /* 設定: 左に寄せて、縦に並べる(一般的な設定画面と同じ) */
+  .panel.settings { display: block; padding: 24px 40px; }
+  .panel.settings > * { max-width: 640px; width: 100%; margin: 0 0 24px; }
   .pv-sheet h3 { display: none; }
 }

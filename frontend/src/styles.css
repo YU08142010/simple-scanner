@@ -221,3 +221,22 @@ input.switch:checked::after { transform: translateX(18px); }
 .pv-pages { padding: 56px 0 72px; }
 .pv-sheet { max-width: 640px; margin: 0 auto; }
 .panel.settings { width: 100%; }
+
+/* PC幅: 情報は全画面で左に項目・右にOCR、設定は左寄せで複数列 */
+@media (min-width: 900px) {
+  .pv-top { z-index: 5; }
+  .pv-info { background: #fff; align-items: stretch; }
+  .pv-sheet {
+    max-width: none; width: 100%; max-height: none; height: 100%; margin: 0; border-radius: 0;
+    display: grid; grid-template-columns: 340px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
+    column-gap: 40px; padding: 76px 32px 84px; overflow: hidden;
+  }
+  .pv-sheet h3 { grid-column: 1 / -1; font-size: 20px; margin: 0 0 16px; }
+  .pv-sheet dl { grid-column: 1; align-content: start; margin: 0; font-size: 15px; }
+  .pv-sheet pre { grid-column: 2; height: 100%; overflow-y: auto; font-size: 14px; }
+
+  .panel.settings { display: block; columns: 380px; column-gap: 32px; padding: 24px 32px; }
+  .panel.settings > * { max-width: none; width: auto; margin: 0 0 24px; break-inside: avoid; }
+  .panel.settings > .settings-head, .panel.settings > .error { column-span: all; }
+  .pv-sheet h3 { display: none; }
+}

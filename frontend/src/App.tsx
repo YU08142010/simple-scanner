@@ -1082,7 +1082,17 @@ const REPO_URL = "https://github.com/YU08142010/simple-scanner";
 function SettingsPanel(props: { value: Settings; onChange: (v: Settings) => void; onClose: () => void }) {
   const { value, onChange, onClose } = props;
   const [ver, setVer] = useState<VersionInfo | null>(null);
-  const [updating, setUpdating] = useState(false);
+  // 更新中の版。閉じても、開き直したときに続きを見られるよう端末に覚える
+  const [target, setTarget] = useState<string | null>(() => {
+    try {
+      const j = JSON.parse(localStorage.getItem("simple-scanner.updating") ?? "null");
+      return j && Date.now() - j.at < 15 * 60 * 1000 ? String(j.v) : null;
+    } catch {
+      return null;
+    }
+  });
+  const updating = target !== null;
+  const [checking, setChecking] = useState(false);
   const [verError, setVerError] = useState("");
   const [store, setStore] = useState<StorageInfo | null>(null);
 
@@ -1091,32 +1101,44 @@ function SettingsPanel(props: { value: Settings; onChange: (v: Settings) => void
     api.storage().then(setStore).catch(() => {});
   }, []);
 
-  const recheck = () => api.checkVersion().then(setVer).catch((e) => setVerError(String(e.message ?? e)));
+  const recheck = async () => {
+    setChecking(true);
+    setVerError("");
+    await api.checkVersion().then(setVer).catch((e) => setVerError(String(e.message ?? e)));
+    setChecking(false);
+  };
+
+  // 更新中は、バージョンが変わるまで見続ける(再起動中は接続できない)。変わったら読み込み直す
+  useEffect(() => {
+    if (target === null) return;
+    const timer = setInterval(async () => {
+      try {
+        const v = await api.version();
+        setVer(v);
+        if (v.current === target) {
+          localStorage.removeItem("simple-scanner.updating");
+          location.reload();
+        }
+      } catch {
+        setVer(null);
+      }
+      const j = JSON.parse(localStorage.getItem("simple-scanner.updating") ?? "null");
+      if (!j || Date.now() - j.at > 15 * 60 * 1000) {
+        localStorage.removeItem("simple-scanner.updating");
+        setTarget(null);
+        setVerError("timeout");
+      }
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [target]);
 
   const startUpdate = async () => {
     if (!ver?.latest) return;
     try {
       setVerError("");
       await api.update();
-      setUpdating(true);
-      // 再起動を待ち、バージョンが変わったら読み込み直す
-      const started = Date.now();
-      const t = setInterval(async () => {
-        try {
-          const v = await api.version();
-          if (v.current === ver.latest) {
-            clearInterval(t);
-            location.reload();
-          }
-        } catch {
-          // 再起動中は接続できない
-        }
-        if (Date.now() - started > 15 * 60 * 1000) {
-          clearInterval(t);
-          setUpdating(false);
-          setVerError("timeout");
-        }
-      }, 5000);
+      localStorage.setItem("simple-scanner.updating", JSON.stringify({ v: ver.latest, at: Date.now() }));
+      setTarget(ver.latest);
     } catch (e) {
       setVerError(e instanceof Error ? e.message : String(e));
     }
@@ -1209,15 +1231,16 @@ function SettingsPanel(props: { value: Settings; onChange: (v: Settings) => void
         <section>
           <div className="group">
             <div className="srow">
-              <span className="ver">v{ver?.current ?? ""}</span>
+              <span className="ver">{ver ? `v${ver.current}` : t("no_connection")}</span>
               <span className="actions">
-                {ver?.update_available && ver.can_update && (
-                  <button className="primary" onClick={startUpdate} disabled={updating}>
-                    {updating ? "…" : t("update_to")(ver.latest ?? "")}
+                {updating && <span className="updating"><Icon name="refresh" size={16} /> {t("updating")}</span>}
+                {!updating && ver?.update_available && ver.can_update && (
+                  <button className="primary" onClick={startUpdate}>
+                    {t("update_to")(ver.latest ?? "")}
                   </button>
                 )}
-                {ver?.update_available && !ver.can_update && <span>v{ver.latest}</span>}
-                <button onClick={recheck} disabled={updating} title={t("check")} aria-label={t("check")}>
+                {!updating && ver?.update_available && !ver.can_update && <span>v{ver.latest}</span>}
+                <button className={updating || checking ? "spinning" : ""} onClick={recheck} disabled={updating || checking} title={t("check")} aria-label={t("check")}>
                   <Icon name="refresh" />
                 </button>
               </span>

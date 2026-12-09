@@ -62,7 +62,7 @@
 
 - バージョンは `backend/VERSION`(例: `1.0`)と、GitHub のタグ・リリース(`v1.0`)で管理する。更新のたびに小数を増やす(1.0 → 1.1 → 1.2)。メジャー(2.0 など)はユーザーが指示したときだけ上げる
 - `main` にマージしてプッシュするたびに、リリースを作る。手順: `develop` で `backend/VERSION` を上げてコミット → `main` にマージしてプッシュ → `git tag -a vX.Y -m "vX.Y"` → `git push origin vX.Y` → `gh release create vX.Y --generate-notes`
-- サーバーは約1時間ごとに GitHub の最新リリースを確認する(`backend/app/routes/update.py`)。新しい版があると、画面は5分ごと・タブに戻ったときに確認結果を見て、設定アイコンに赤い点を出す。設定画面に「vX.Y に更新」が出る
+- サーバーは約1時間ごとに GitHub の最新リリースを確認する(`backend/app/routes/update.py`)。新しい版があると、画面は5分ごと・タブに戻ったときに確認結果を見て、設定アイコンに赤い点を出す。設定画面に「vX.Y に更新」が出る。更新を始めると「更新中」と矢印の回転を出し、新しい版になるまで3秒ごとに確認して読み込み直す(端末に覚えるので、設定を閉じても続く。15分で打ち切る)。版を取得できないときは「v」ではなく通信できない表示にする
 - 更新は `updater` サービス(`updater/`)が行う。Docker のソケットを持つのはこのサービスだけで、ポートは公開せず、トークン付きでタグ名(`vX.Y`)しか受け付けない。実際の更新(`git merge --ff-only` と `docker compose up -d --build`)は使い捨てコンテナで実行し、ログは `data/update.log` に出る
 - 画面(frontend)は、ビルド時に `backend/VERSION` を埋め込む(`__APP_VERSION__`)。サーバーの版と違えば画面が古いとみなし、自動で1回読み込み直す(古い画面が残る問題への対策)。そのため frontend のビルドコンテキストはリポジトリ直下(`frontend/Dockerfile`、`frontend/Dockerfile.dockerignore`)。nginx は `index.html` などをキャッシュさせず、`assets/` だけ長くキャッシュする
 - `.env` に `REPO_DIR`(リポジトリの絶対パス)と `UPDATER_TOKEN` が必要。無いと更新ボタンは出ない

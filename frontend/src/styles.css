@@ -194,3 +194,6 @@ input.switch:checked::after { transform: translateX(18px); }
 .meter.warn span { background: #f59e0b; }
 .meter-label { display: flex; justify-content: space-between; font-size: 13px; color: #6b7280; }
 .pv-bottom { z-index: 4; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.spinning svg, .updating svg { animation: spin 1s linear infinite; }
+.updating { display: inline-flex; align-items: center; gap: 6px; color: #2563eb; font-size: 14px; }

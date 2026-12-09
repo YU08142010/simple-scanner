@@ -29,6 +29,7 @@ class Document(Base):
     title: Mapped[str] = mapped_column(String(255))
     tags: Mapped[str] = mapped_column(String(1000), default="")
     doc_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True)  # 期限(支払い・更新など)
     original_name: Mapped[str] = mapped_column(String(255), default="")
     mime: Mapped[str] = mapped_column(String(100), default="image/jpeg")
     # 旧版の列(1書類1画像だった頃)。今は Page を使う。起動時の移行でだけ読む

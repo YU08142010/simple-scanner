@@ -1,0 +1,115 @@
+import { useEffect, useRef, useState } from "react";
+import { api, Doc } from "./api";
+import { ask } from "./Confirm";
+import Icon from "./Icon";
+import { t } from "./i18n";
+
+/** 書類の表示だけの画面。編集・情報・削除などは上下のボタンから行う。 */
+export default function Preview(props: {
+  id: number;
+  folderName: string;
+  focusPage?: number;
+  reloadKey: unknown;
+  onClose: () => void;
+  onEdit: () => void;
+  onDeleted: () => void;
+}) {
+  const { id, folderName, focusPage, reloadKey, onClose, onEdit, onDeleted } = props;
+  const [doc, setDoc] = useState<Doc | null>(null);
+  const [error, setError] = useState("");
+  const [bars, setBars] = useState(true);
+  const [info, setInfo] = useState(false);
+  const [now, setNow] = useState(1);
+  const box = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    api.doc(id).then(setDoc).catch((e) => setError(String(e.message ?? e)));
+  }, [id, reloadKey]);
+
+  // 補正の途中なら、終わるまで取り直す
+  const working = doc?.scan_status === "pending";
+  useEffect(() => {
+    if (!working) return;
+    const timer = setInterval(() => api.doc(id).then(setDoc), 3000);
+    return () => clearInterval(timer);
+  }, [working, id]);
+
+  // 開いたとき、指定のページへ移動する
+  const pageCount = doc?.pages.length ?? 0;
+  useEffect(() => {
+    if (focusPage === undefined || !pageCount) return;
+    document.getElementById(`view-page-${focusPage}`)?.scrollIntoView({ block: "start" });
+  }, [focusPage, pageCount]);
+
+  // 今見ているページの番号
+  useEffect(() => {
+    if (!box.current || !pageCount) return;
+    const ob = new IntersectionObserver(
+      (es) => es.forEach((e) => e.isIntersecting && e.intersectionRatio > 0.5 && setNow(Number((e.target as HTMLElement).dataset.n))),
+      { root: box.current, threshold: [0.5] },
+    );
+    box.current.querySelectorAll("[data-n]").forEach((el) => ob.observe(el));
+    return () => ob.disconnect();
+  }, [pageCount]);
+
+  const remove = async () => {
+    if (!(await ask(doc?.title ?? t("del")))) return;
+    try {
+      await api.deleteDoc(id);
+      onDeleted();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  if (!doc) return error ? <div className="preview"><div className="error">{error}</div></div> : null;
+  const many = doc.pages.length > 1;
+
+  return (
+    <div className="preview">
+      <div className={bars ? "pv-top" : "pv-top hide"}>
+        <button onClick={onClose} title={t("close")} aria-label={t("close")}><Icon name="x" /></button>
+        <span className="pv-title">{doc.title}</span>
+        {many && <span className="pv-no">{now}/{doc.pages.length}</span>}
+      </div>
+
+      <div className="pv-pages" ref={box} onClick={() => setBars((b) => !b)}>
+        {doc.pages.map((p, i) => (
+          <img
+            key={p.id}
+            id={`view-page-${p.id}`}
+            data-n={i + 1}
+            src={api.pageFileUrl(id, p.id, { rev: p.rev })}
+            alt=""
+            draggable={false}
+          />
+        ))}
+      </div>
+
+      <div className={bars ? "pv-bottom" : "pv-bottom hide"}>
+        <button onClick={onEdit} title={t("edit")} aria-label={t("edit")}><Icon name="pencil" /></button>
+        <button className={info ? "on" : ""} onClick={() => setInfo((v) => !v)} title={t("info")} aria-label={t("info")}><Icon name="info" /></button>
+        <a className="btn" href={api.pdfUrl(id)} title={t("pdf")} aria-label={t("pdf")}><Icon name="pages" /></a>
+        <button className="danger" onClick={remove} title={t("del")} aria-label={t("del")}><Icon name="trash" /></button>
+      </div>
+
+      {info && (
+        <div className="pv-info" onClick={() => setInfo(false)}>
+          <div className="pv-sheet" onClick={(e) => e.stopPropagation()}>
+            <h3>{doc.title}</h3>
+            <dl>
+              <dt>{t("date")}</dt><dd>{doc.doc_date ?? "-"}</dd>
+              <dt>{t("due")}</dt><dd>{doc.due_date ?? "-"}</dd>
+              <dt>{t("folder")}</dt><dd>{folderName}</dd>
+              <dt>{t("tags")}</dt><dd>{doc.tags.join(", ") || "-"}</dd>
+              <dt>{t("pages_label")}</dt><dd>{doc.pages.length}</dd>
+              <dt>{t("created")}</dt><dd>{new Date(doc.created_at).toLocaleString()}</dd>
+            </dl>
+            <pre>{doc.ocr_status === "pending" ? "…" : doc.ocr_text}</pre>
+          </div>
+        </div>
+      )}
+      {error && <div className="error pv-error">{error}</div>}
+    </div>
+  );
+}

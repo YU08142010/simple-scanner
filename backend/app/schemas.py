@@ -27,6 +27,8 @@ class DocumentPatch(BaseModel):
     tags: list[str] | None = None
     doc_date: date | None = None
     clear_date: bool = False
+    due_date: date | None = None
+    clear_due: bool = False
     directory_id: int | None = None
     move: bool = False  # directory_id を変更する場合は true
 
@@ -44,6 +46,8 @@ class PageOut(BaseModel):
 class Suggest(BaseModel):
     title: str | None = None
     date: dt.date | None = None
+    due: dt.date | None = None
+    tags: list[str] = []
 
 
 class DocumentOut(BaseModel):
@@ -53,6 +57,7 @@ class DocumentOut(BaseModel):
     title: str
     tags: list[str]
     doc_date: date | None
+    due_date: date | None = None
     original_name: str
     ocr_status: str
     scan_status: str
@@ -87,3 +92,11 @@ class ScanIn(BaseModel):
         if len(v) != 4 or any(len(p) != 2 or not all(0.0 <= x <= 1.0 for x in p) for p in v):
             raise ValueError("corners must be 4 points within 0..1")
         return v
+
+
+class MergeIn(BaseModel):
+    ids: list[int]  # 結合する書類(この順にページが並ぶ)
+
+
+class SplitIn(BaseModel):
+    page_ids: list[int]  # 別の書類に抜き出すページ

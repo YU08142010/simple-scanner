@@ -6,20 +6,64 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPExcepti
 from fastapi.responses import FileResponse, Response
 from PIL import UnidentifiedImageError
 from sqlalchemy import or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from .. import config, events, ocr, pdfout, scan, storage
 from ..db import SessionLocal, get_db
 from ..models import Directory, Document, Page
-from ..schemas import DocumentOut, DocumentPatch, PageOrder, PageOut, RotateIn, ScanIn, Suggest
+from ..schemas import DocumentOut, DocumentPatch, MergeIn, PageOrder, PageOut, RotateIn, ScanIn, SplitIn, Suggest
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 UID = config.DEFAULT_USER_ID
 _DATE = re.compile(r"((?:19|20)\d{2})\s*[年/.\-]\s*(\d{1,2})\s*[月/.\-]\s*(\d{1,2})")
 
 
-def _suggest(text: str) -> Suggest:
-    """OCRの文字から、タイトルと日付の候補を作る。"""
+_DUE = re.compile(
+    r"(?:期限|期日|締切|締め切り|納期|有効期限|支払期限|お支払い?期日|有効期間)[^\d]{0,12}"
+    r"(?:((?:19|20)\d{2})\s*[年/.\-]\s*)?(\d{1,2})\s*[月/.\-]\s*(\d{1,2})"
+)
+
+# タグの候補を作るためのキーワード表(タグ名: 文字に含まれる語)
+_TAG_WORDS = {
+    "領収書": ["領収書", "領収証", "レシート", "税込", "お預り", "お釣り"],
+    "請求書": ["請求書", "請求金額", "お支払期限", "振込先"],
+    "契約書": ["契約書", "契約者", "甲", "乙", "本契約"],
+    "医療": ["診察", "処方", "診療", "病院", "薬局", "検査"],
+    "保険": ["保険", "保険料", "被保険者", "保険証"],
+    "学校": ["学校", "授業", "試験", "成績", "時間割", "プリント"],
+    "税金": ["税", "確定申告", "源泉徴収", "納税"],
+    "給与": ["給与", "賞与", "給料", "明細"],
+    "取扱説明書": ["取扱説明書", "保証書", "使用上の注意"],
+}
+
+
+def _due(text: str, today: date | None = None) -> date | None:
+    """「期限」「締切」などの近くにある日付を探す。年がなければ直近のその日付とする。"""
+    today = today or date.today()
+    for m in _DUE.finditer(text):
+        mo, dy = int(m[2]), int(m[3])
+        try:
+            if m[1]:
+                return date(int(m[1]), mo, dy)
+            d = date(today.year, mo, dy)
+            return d if (today - d).days <= 60 else date(today.year + 1, mo, dy)
+        except ValueError:
+            continue
+    return None
+
+
+def _tag_candidates(text: str, known: set[str]) -> list[str]:
+    """文字に含まれる語から、タグの候補(多い順に最大3つ)を作る。すでに使っているタグが文字にあれば、それも候補にする。"""
+    flat = "".join(text.split())
+    score = {tag: sum(flat.count(w) for w in words) for tag, words in _TAG_WORDS.items()}
+    for tag in known:
+        if tag and tag in flat:
+            score[tag] = score.get(tag, 0) + 3
+    return [t for t, n in sorted(score.items(), key=lambda x: -x[1]) if n > 0][:3]
+
+
+def _suggest(text: str, known: set[str] | None = None, have: list[str] | None = None) -> Suggest:
+    """OCRの文字から、タイトル・日付・期限・タグの候補を作る。"""
     title = next((ln.strip()[:40] for ln in text.splitlines() if len(ln.strip()) >= 2 and not ln.strip().isdigit()), None)
     found = None
     for m in _DATE.finditer(text):
@@ -28,7 +72,16 @@ def _suggest(text: str) -> Suggest:
             break
         except ValueError:
             continue
-    return Suggest(title=title, date=found)
+    tags = [t for t in _tag_candidates(text, known or set()) if t not in (have or [])]
+    return Suggest(title=title, date=found, due=_due(text), tags=tags)
+
+
+def _known_tags(d: Document) -> set[str]:
+    db = object_session(d)
+    if db is None:
+        return set()
+    rows = db.scalars(select(Document.tags).where(Document.user_id == UID, Document.deleted_at.is_(None))).all()
+    return {t for r in rows for t in r.split(",") if t}
 
 
 def _snippet(text: str, q: str) -> str:
@@ -50,13 +103,13 @@ def _page_out(p: Page) -> PageOut:
 def _out(d: Document, with_text: bool = False, q: str | None = None) -> DocumentOut:
     return DocumentOut(
         id=d.id, directory_id=d.directory_id, title=d.title,
-        tags=[t for t in d.tags.split(",") if t], doc_date=d.doc_date,
+        tags=[t for t in d.tags.split(",") if t], doc_date=d.doc_date, due_date=d.due_date,
         original_name=d.original_name, ocr_status=d.ocr_status, scan_status=d.scan_status,
         rev=d.rev, created_at=d.created_at, deleted_at=d.deleted_at,
         pages=[_page_out(p) for p in d.pages],
         ocr_text=d.ocr_text if with_text else "",
         snippet=_snippet(d.ocr_text, q) if q else "",
-        suggest=_suggest(d.ocr_text) if with_text and d.ocr_text else None,
+        suggest=_suggest(d.ocr_text, _known_tags(d), [t for t in d.tags.split(",") if t]) if with_text and d.ocr_text else None,
     )
 
 
@@ -269,6 +322,7 @@ def list_documents(
     q: str | None = None,
     tag: str | None = None,
     trash: bool = False,
+    due: bool = False,
     db: Session = Depends(get_db),
 ):
     stmt = select(Document).where(Document.user_id == UID)
@@ -276,7 +330,9 @@ def list_documents(
         stmt = stmt.where(Document.deleted_at.is_not(None))
     else:
         stmt = stmt.where(Document.deleted_at.is_(None))
-        if directory_id is not None:
+        if due:
+            stmt = stmt.where(Document.due_date.is_not(None))
+        elif directory_id is not None:
             stmt = stmt.where(Document.directory_id == directory_id)
         elif root:
             stmt = stmt.where(Document.directory_id.is_(None))
@@ -287,7 +343,10 @@ def list_documents(
         like = f"%{q}%"
         stmt = stmt.where(or_(Document.title.ilike(like), Document.tags.ilike(like),
                               Document.ocr_text.ilike(like)))
-    stmt = stmt.order_by(Document.created_at.desc(), Document.id.desc())
+    if due and not trash:
+        stmt = stmt.order_by(Document.due_date.asc(), Document.id.desc())
+    else:
+        stmt = stmt.order_by(Document.created_at.desc(), Document.id.desc())
     return [_out(d, q=q) for d in db.scalars(stmt).all()]
 
 
@@ -336,6 +395,10 @@ def update_document(doc_id: int, body: DocumentPatch, db: Session = Depends(get_
         d.doc_date = None
     elif body.doc_date is not None:
         d.doc_date = body.doc_date
+    if body.clear_due:
+        d.due_date = None
+    elif body.due_date is not None:
+        d.due_date = body.due_date
     if body.move:
         if body.directory_id is not None:
             dr = db.get(Directory, body.directory_id)
@@ -450,6 +513,69 @@ def duplicate_document(doc_id: int, db: Session = Depends(get_db)):
     db.add(copy)
     db.commit()
     return _out(copy)
+
+
+@router.post("/merge", response_model=DocumentOut, status_code=201)
+def merge_documents(body: MergeIn, db: Session = Depends(get_db)):
+    """複数の書類を1つにまとめる。画像はコピーして新しい書類を作り、元の書類はゴミ箱に入れる(戻せる)。"""
+    if len(set(body.ids)) < 2:
+        raise HTTPException(422, "need at least two documents")
+    docs = [_get(db, i) for i in dict.fromkeys(body.ids)]
+    first = docs[0]
+    tags = _tags([t for d in docs for t in d.tags.split(",")])
+    now = datetime.now(timezone.utc)
+    merged = Document(
+        user_id=UID, directory_id=first.directory_id, title="", tags=tags, doc_date=first.doc_date,
+        due_date=next((d.due_date for d in docs if d.due_date), None), original_name=first.original_name,
+    )
+    pos = 0
+    for d in docs:
+        for p in d.pages:
+            f, t, pr = storage.duplicate(p.file_path, p.thumb_path, p.processed_path)
+            merged.pages.append(Page(
+                user_id=UID, position=pos, mime=p.mime, file_path=f, thumb_path=t, processed_path=pr,
+                corners=p.corners, scan_status=p.scan_status, rev=p.rev, ocr_text=p.ocr_text,
+                ocr_boxes=p.ocr_boxes, ocr_status=p.ocr_status,
+            ))
+            pos += 1
+        d.deleted_at = now
+    db.flush()  # 元の書類をゴミ箱に入れてから、重複しないタイトルを決める
+    merged.title = _unique_title(db, first.title, first.directory_id)
+    db.add(merged)
+    db.flush()
+    _sync(merged)
+    db.commit()
+    return _out(merged, with_text=True)
+
+
+@router.post("/{doc_id}/split", response_model=DocumentOut, status_code=201)
+def split_document(doc_id: int, body: SplitIn, db: Session = Depends(get_db)):
+    """選んだページを、別の書類として抜き出す(画像は移すだけで、コピーしない)。"""
+    d = _get(db, doc_id)
+    picked = [p for p in d.pages if p.id in set(body.page_ids)]
+    if not picked or len(picked) != len(set(body.page_ids)):
+        raise HTTPException(422, "unknown pages")
+    if len(picked) >= len(d.pages):
+        raise HTTPException(409, "cannot take every page")
+    new = Document(
+        user_id=UID, directory_id=d.directory_id, title="", tags=d.tags, doc_date=d.doc_date,
+        due_date=d.due_date, original_name=d.original_name,
+    )
+    db.add(new)
+    db.flush()
+    new.title = _unique_title(db, d.title, d.directory_id, exclude_id=new.id)
+    for i, p in enumerate(picked):
+        p.document_id, p.position = new.id, i
+    rest = [p for p in d.pages if p not in picked]
+    for i, p in enumerate(rest):
+        p.position = i
+    db.flush()
+    db.expire(d, ["pages"])
+    db.expire(new, ["pages"])
+    _sync(d)
+    _sync(new)
+    db.commit()
+    return _out(new, with_text=True)
 
 
 @router.delete("/{doc_id}", status_code=204)

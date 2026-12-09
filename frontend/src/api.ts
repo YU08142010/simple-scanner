@@ -7,6 +7,15 @@ export type VersionInfo = {
   url: string | null;
   error: string | null;
 };
+export type StorageInfo = {
+  disk_total: number;
+  disk_used: number;
+  disk_free: number;
+  warn: boolean;
+  documents: number;
+  trashed: number;
+  images_bytes: number;
+};
 export type Dir = { id: number; parent_id: number | null; name: string };
 export type Page = {
   id: number;
@@ -32,7 +41,8 @@ export type Doc = {
   pages: Page[];
   ocr_text: string;
   snippet: string;
-  suggest: { title: string | null; date: string | null } | null;
+  due_date: string | null;
+  suggest: { title: string | null; date: string | null; due: string | null; tags: string[] } | null;
 };
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
@@ -63,8 +73,12 @@ export const api = {
   deleteDir: (id: number) => req<void>(`/api/directories/${id}`, { method: "DELETE" }),
 
   allDocs: () => req<Doc[]>("/api/documents"),
-  docs: (p: { directory_id?: number | null; q?: string; tag?: string; trash?: boolean }) => {
+  docs: (p: { directory_id?: number | null; q?: string; tag?: string; trash?: boolean; due?: boolean }) => {
     const s = new URLSearchParams();
+    if (p.due) {
+      s.set("due", "true");
+      return req<Doc[]>(`/api/documents?${s}`);
+    }
     if (p.trash) {
       s.set("trash", "true");
       return req<Doc[]>(`/api/documents?${s}`);
@@ -89,6 +103,9 @@ export const api = {
   },
   patchDoc: (id: number, body: Record<string, unknown>) =>
     req<Doc>(`/api/documents/${id}`, json("PATCH", body)),
+  mergeDocs: (ids: number[]) => req<Doc>("/api/documents/merge", json("POST", { ids })),
+  splitDoc: (id: number, page_ids: number[]) => req<Doc>(`/api/documents/${id}/split`, json("POST", { page_ids })),
+  storage: () => req<StorageInfo>("/api/storage"),
   duplicateDoc: (id: number) => req<Doc>(`/api/documents/${id}/duplicate`, { method: "POST" }),
   retryOcr: (id: number) => req<Doc>(`/api/documents/${id}/ocr`, { method: "POST" }),
   deleteDoc: (id: number, permanent = false) =>

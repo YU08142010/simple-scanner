@@ -1,8 +1,9 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, Dir, Doc, Page, VersionInfo } from "./api";
+import { api, Dir, Doc, Page, StorageInfo, VersionInfo } from "./api";
 import Camera from "./Camera";
 import Icon from "./Icon";
 import { ask, askChoice, askText, ConfirmHost } from "./Confirm";
+import Preview from "./Preview";
 import DocMenu, { MenuTarget } from "./DocMenu";
 import FolderMenu, { FolderTarget } from "./FolderMenu";
 import { useLongPress } from "./press";
@@ -14,6 +15,12 @@ type Pt = [number, number];
 const FULL: Pt[] = [[0, 0], [1, 0], [1, 1], [0, 1]];
 
 type Flat = { dir: Dir; depth: number };
+
+/** 期限の近さ: 過ぎている=over、7日以内=soon */
+function dueClass(due: string): string {
+  const days = Math.ceil((new Date(due + "T00:00:00").getTime() - new Date().setHours(0, 0, 0, 0)) / 86400000);
+  return days < 0 ? "over" : days <= 7 ? "soon" : "";
+}
 
 function flatten(dirs: Dir[]): Flat[] {
   const by = new Map<number | null, Dir[]>();
@@ -64,6 +71,9 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [camera, setCamera] = useState<{ armed: boolean; mode: "single" | "multi"; docId?: number } | null>(null);
   const [trashView, setTrashView] = useState(false);
+  const [dueView, setDueView] = useState(false); // 期限のある書類の一覧
+  const [view, setView] = useState<{ id: number; page?: number } | null>(null); // プレビュー
+  const [storageWarn, setStorageWarn] = useState(false);
   const [updateLatest, setUpdateLatest] = useState<string | null>(null); // 更新できる新しい版があるとき、その版
   const [picked, setPicked] = useState<Set<number> | null>(null); // 選択中の書類(選択モードでないときは null)
   const [queued, setQueued] = useState(0);
@@ -104,7 +114,7 @@ export default function App() {
     });
   }, [flat, dirs, expanded]);
   const clickDir = (id: number) => {
-    const selected = cur === id && !searching && !trashView;
+    const selected = cur === id && !searching && !trashView && !dueView;
     select(id);
     // 選んでいないフォルダは開く。すでに選んでいるフォルダは、開閉を切り替える
     setOpenDirs((cur) => {
@@ -115,9 +125,8 @@ export default function App() {
   };
   // ツリーから書類(またはそのページ)を開く。スマホではサイドバーを閉じる
   const openFromTree = (id: number, pageId?: number) => {
-    setOpen(id);
+    setView({ id, page: pageId });
     setMenu(false);
-    if (pageId !== undefined) setTimeout(() => document.getElementById(`page-${pageId}`)?.scrollIntoView({ block: "start" }), 400);
   };
   const curDir = dirs.find((d) => d.id === cur) ?? null;
 
@@ -139,8 +148,8 @@ export default function App() {
     [run],
   );
   const loadDocs = useCallback(
-    () => run(async () => setDocs(await api.docs({ directory_id: cur, q, tag, trash: trashView }))),
-    [run, cur, q, tag, trashView],
+    () => run(async () => setDocs(await api.docs({ directory_id: cur, q, tag, trash: trashView, due: dueView }))),
+    [run, cur, q, tag, trashView, dueView],
   );
 
   useEffect(() => void loadDirs(), [loadDirs]);
@@ -184,6 +193,7 @@ export default function App() {
         .version()
         .then((v) => {
           setUpdateLatest(v.update_available && v.can_update ? v.latest : null);
+          api.storage().then((x) => setStorageWarn(x.warn)).catch(() => {});
           // 開いている画面がサーバーより古ければ、読み込み直す(同じ版では1回だけ)
           if (v.current !== __APP_VERSION__ && sessionStorage.getItem("simple-scanner.reloaded") !== v.current) {
             sessionStorage.setItem("simple-scanner.reloaded", v.current);
@@ -278,6 +288,7 @@ export default function App() {
 
   const select = (id: number | null) => {
     setTrashView(false);
+    setDueView(false);
     setCur(id);
     setQ("");
     setTag("");
@@ -325,7 +336,7 @@ export default function App() {
           <Icon name="back" size={18} />
         </button>
         <button
-          className={cur === null && !searching && !trashView ? "node active" : "node"}
+          className={cur === null && !searching && !trashView && !dueView ? "node active" : "node"}
           onClick={() => press.clicked() && select(null)}
           title={t("root")}
           aria-label={t("root")}
@@ -333,12 +344,21 @@ export default function App() {
         >
           <Icon name="home" size={18} />
         </button>
+        <button
+          className={dueView ? "node active" : "node"}
+          onClick={() => (setDueView(true), setTrashView(false), setQ(""), setTag(""))}
+          title={t("due")}
+          aria-label={t("due")}
+        >
+          <Icon name="clock" size={18} />
+          <span>{t("due")}</span>
+        </button>
         {visible.map(({ dir, depth }) => {
           const isOpen = expanded.has(dir.id);
           return (
             <Fragment key={dir.id}>
               <button
-                className={cur === dir.id && !searching && !trashView ? "node active" : "node"}
+                className={cur === dir.id && !searching && !trashView && !dueView ? "node active" : "node"}
                 style={{ paddingLeft: 12 + depth * 16 }}
                 onClick={() => press.clicked() && clickDir(dir.id)}
                 {...press.bind((x, y) => setMenuDir({ dir, x, y }), true)}
@@ -394,7 +414,7 @@ export default function App() {
         })}
         <button
           className={trashView ? "node trash active" : "node trash"}
-          onClick={() => (setTrashView(true), setQ(""), setTag(""))}
+          onClick={() => (setTrashView(true), setDueView(false), setQ(""), setTag(""))}
           title={t("trash")}
           aria-label={t("trash")}
         >
@@ -434,7 +454,7 @@ export default function App() {
             aria-label={t("settings")}
           >
             <Icon name="gear" />
-            {updateLatest && <span className="dot" />}
+            {updateLatest ? <span className="dot" /> : storageWarn && <span className="dot warn" />}
           </button>
           <input ref={picker} type="file" accept="image/*" multiple hidden onChange={(e) => (onFiles(e.target.files), (e.target.value = ""))} />
         </header>
@@ -454,6 +474,21 @@ export default function App() {
                   <Icon name="refresh" />
                 </button>
               ) : (
+                <>
+                <button
+                  disabled={picked.size < 2}
+                  onClick={async () => {
+                    const ids = docs.filter((d) => picked.has(d.id)).map((d) => d.id);
+                    if (ids.length < 2) return;
+                    await run(() => api.mergeDocs(ids));
+                    setPicked(null);
+                    await Promise.all([loadDocs(), loadDirs()]);
+                  }}
+                  title={t("merge")}
+                  aria-label={t("merge")}
+                >
+                  <Icon name="merge" />
+                </button>
                 <span className="iconsel" title={t("move")}>
                   <Icon name="move" />
                   <select
@@ -475,6 +510,7 @@ export default function App() {
                     ))}
                   </select>
                 </span>
+                </>
               )}
               <button
                 className="danger"
@@ -496,7 +532,7 @@ export default function App() {
               <Icon name="trash" /> {docs.length}
             </button>
           )}
-          {!searching && !trashView && !picked && (
+          {!searching && !trashView && !dueView && !picked && (
             <>
                             {curDir && (
                 <>
@@ -530,7 +566,7 @@ export default function App() {
             <button
               key={d.id}
               className={picked?.has(d.id) ? "card picked" : "card"}
-              onClick={() => press.clicked() && (picked ? toggle(d.id) : setOpen(d.id))}
+              onClick={() => press.clicked() && (picked ? toggle(d.id) : setView({ id: d.id }))}
               {...press.bind((x, y) => setMenuDoc({ doc: d, x, y }))}
             >
               <img src={api.thumbUrl(d.id, d.rev)} alt="" loading="lazy" />
@@ -538,6 +574,7 @@ export default function App() {
               {d.snippet && <span className="snippet">{d.snippet}</span>}
               {picked && <span className="check">{picked.has(d.id) && <Icon name="check" size={16} />}</span>}
               {d.pages.length > 1 && <span className="pages-badge">{d.pages.length}</span>}
+              {d.due_date && <span className={`due ${dueClass(d.due_date)}`}><Icon name="clock" size={12} /> {d.due_date}</span>}
               {d.ocr_status === "pending" && <span className="badge">OCR</span>}
             </button>
           ))}
@@ -569,7 +606,7 @@ export default function App() {
           onRestore={() => run(async () => (await api.restoreDoc(menuDoc.doc.id), loadDocs()))}
           folders={flat.map(({ dir, depth }) => ({ id: dir.id, name: dir.name, depth }))}
           onClose={() => setMenuDoc(null)}
-          onOpen={() => setOpen(menuDoc.doc.id)}
+          onOpen={() => setView({ id: menuDoc.doc.id })}
           onDuplicate={() => run(async () => (await api.duplicateDoc(menuDoc.doc.id), loadDocs()))}
           onRename={async () => {
             const name = await askText(t("name"), menuDoc.doc.title);
@@ -632,6 +669,22 @@ export default function App() {
         />
       )}
 
+      {view && (
+        <Preview
+          id={view.id}
+          folderName={flat.find((f) => f.dir.id === (docs.find((d) => d.id === view.id)?.directory_id ?? treeDocs.find((d) => d.id === view.id)?.directory_id))?.dir.name ?? "/"}
+          focusPage={view.page}
+          reloadKey={docs}
+          onClose={() => setView(null)}
+          onEdit={() => setOpen(view.id)}
+          onDeleted={() => {
+            setView(null);
+            loadDocs();
+            loadDirs();
+          }}
+        />
+      )}
+
       {open !== null && (
         <Detail
           id={open}
@@ -643,8 +696,9 @@ export default function App() {
             setTag(t);
             setQ("");
             setOpen(null);
+            setView(null);
           }}
-          onAddPage={() => (setShootDir(docs.find((d) => d.id === open)?.directory_id ?? cur), setCamera({ armed: true, mode: "multi", docId: open }), setOpen(null))}
+          onAddPage={() => (setShootDir(docs.find((d) => d.id === open)?.directory_id ?? cur), setCamera({ armed: true, mode: "multi", docId: open }), setOpen(null), setView(null))}
         />
       )}
     </div>
@@ -670,12 +724,15 @@ function Detail(props: {
   const [showOrig, setShowOrig] = useState(false);
   const [editing, setEditing] = useState<number | null>(null); // 切り取り中のページID
   const [busy, setBusy] = useState(false);
+  const [due, setDue] = useState("");
+  const [split, setSplit] = useState<Set<number> | null>(null); // ページを抜き出すときの選択
 
   const apply = (d: Doc) => {
     setDoc(d);
     setTitle(d.title);
     setTags(d.tags.join(", "));
     setDate(d.doc_date ?? "");
+    setDue(d.due_date ?? "");
   };
 
   useEffect(() => {
@@ -741,6 +798,17 @@ function Detail(props: {
     else onClose();
   };
 
+  const doSplit = async () => {
+    if (!split || split.size === 0) return;
+    const d = await attempt(() => api.splitDoc(id, [...split]));
+    if (d) {
+      setSplit(null);
+      const cur = await attempt(() => api.doc(id));
+      if (cur) setDoc(cur);
+      onChanged();
+    }
+  };
+
   if (!doc) return null;
   const tagList = () => tags.split(",").map((t) => t.trim()).filter(Boolean);
   const many = doc.pages.length > 1;
@@ -765,6 +833,14 @@ function Detail(props: {
             <>
               {ib("x", t("close"), onClose)}
               {ib("camera", t("add_page"), onAddPage)}
+              {doc.pages.length > 1 && !editPage && (split ? (
+                <>
+                  <button className="primary" disabled={split.size === 0 || split.size >= doc.pages.length} onClick={doSplit} title={t("split")} aria-label={t("split")}><Icon name="check" /></button>
+                  <button onClick={() => setSplit(null)} title={t("cancel")} aria-label={t("cancel")}><Icon name="x" /></button>
+                </>
+              ) : (
+                ib("split", t("split"), () => setSplit(new Set()))
+              ))}
               <a className="btn" href={api.pdfUrl(id)} title={t("pdf")} aria-label={t("pdf")}><Icon name="pages" /></a>
               <button className="danger" onClick={remove} title={t("del")} aria-label={t("del")}><Icon name="trash" /></button>
             </>
@@ -804,9 +880,19 @@ function Detail(props: {
                   <a className="btn" href={api.pageFileUrl(id, p.id, { download: true, original: showOrig })} title={t("download")} aria-label={t("download")}><Icon name="download" /></a>
                   {many && ib("trash", t("del"), async () => (await ask(`${i + 1}/${doc.pages.length}`)) && pageOp(() => api.deletePage(id, p.id)), { danger: true })}
                 </div>
-                <a href={api.pageFileUrl(id, p.id, { original: showOrig, rev: p.rev })} target="_blank" rel="noreferrer">
-                  <img className="full" src={api.pageFileUrl(id, p.id, { original: showOrig, rev: p.rev })} alt="" />
-                </a>
+                {split ? (
+                  <button
+                    className={split.has(p.id) ? "split-pick on" : "split-pick"}
+                    onClick={() => setSplit((c) => { const n = new Set(c); n.has(p.id) ? n.delete(p.id) : n.add(p.id); return n; })}
+                  >
+                    <img className="full" src={api.pageFileUrl(id, p.id, { original: showOrig, rev: p.rev })} alt="" />
+                    <span className="check">{split.has(p.id) && <Icon name="check" size={16} />}</span>
+                  </button>
+                ) : (
+                  <a href={api.pageFileUrl(id, p.id, { original: showOrig, rev: p.rev })} target="_blank" rel="noreferrer">
+                    <img className="full" src={api.pageFileUrl(id, p.id, { original: showOrig, rev: p.rev })} alt="" />
+                  </a>
+                )}
               </div>
             ))}
           </>
@@ -841,9 +927,38 @@ function Detail(props: {
           </div>
         )}
         <label>
+          {t("due")}
+          <input
+            type="date"
+            value={due}
+            onChange={(e) => {
+              setDue(e.target.value);
+              save(e.target.value ? { due_date: e.target.value } : { clear_due: true });
+            }}
+          />
+        </label>
+        {doc.suggest?.due && doc.suggest.due !== due && (
+          <div className="chips">
+            <button className="chip" onClick={() => (setDue(doc.suggest!.due!), save({ due_date: doc.suggest!.due }))}>
+              <Icon name="wand" size={14} /> {doc.suggest.due}
+            </button>
+          </div>
+        )}
+        <label>
           {t("tags")}
           <input value={tags} onChange={(e) => setTags(e.target.value)} onBlur={() => save({ tags: tagList() })} />
         </label>
+        {doc.suggest && doc.suggest.tags.filter((x) => !doc.tags.includes(x)).length > 0 && (
+          <div className="chips">
+            {doc.suggest.tags
+              .filter((x) => !doc.tags.includes(x))
+              .map((x) => (
+                <button key={x} className="chip" onClick={() => save({ tags: [...doc.tags, x] })}>
+                  <Icon name="wand" size={14} /> {x}
+                </button>
+              ))}
+          </div>
+        )}
         <div className="chips">
           {doc.tags.map((t) => (
             <button key={t} className="chip" onClick={() => onTag(t)}>
@@ -958,6 +1073,10 @@ function CornerEditor(props: {
   );
 }
 
+function bytes(n: number): string {
+  return n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${Math.round(n / 1e6)} MB` : `${Math.max(0, Math.round(n / 1e3))} KB`;
+}
+
 const REPO_URL = "https://github.com/YU08142010/simple-scanner";
 
 function SettingsPanel(props: { value: Settings; onChange: (v: Settings) => void; onClose: () => void }) {
@@ -965,9 +1084,11 @@ function SettingsPanel(props: { value: Settings; onChange: (v: Settings) => void
   const [ver, setVer] = useState<VersionInfo | null>(null);
   const [updating, setUpdating] = useState(false);
   const [verError, setVerError] = useState("");
+  const [store, setStore] = useState<StorageInfo | null>(null);
 
   useEffect(() => {
     api.version().then(setVer).catch(() => {});
+    api.storage().then(setStore).catch(() => {});
   }, []);
 
   const recheck = () => api.checkVersion().then(setVer).catch((e) => setVerError(String(e.message ?? e)));
@@ -1063,6 +1184,27 @@ function SettingsPanel(props: { value: Settings; onChange: (v: Settings) => void
             </div>
           </div>
         </section>
+
+        {store && (
+          <section>
+            <h3>{t("storage")}</h3>
+            <div className="group">
+              <div className="srow col">
+                <div className={store.warn ? "meter warn" : "meter"}>
+                  <span style={{ width: `${Math.min(100, (store.disk_used / store.disk_total) * 100)}%` }} />
+                </div>
+                <div className="meter-label">
+                  <span>{bytes(store.disk_used)} / {bytes(store.disk_total)}</span>
+                  <span>{t("disk_free")(bytes(store.disk_free))}</span>
+                </div>
+              </div>
+              <div className="srow">
+                <span>{t("docs_n")(store.documents)}</span>
+                <span className="muted">{t("images")} {bytes(store.images_bytes)}{store.trashed > 0 ? ` · ${t("trashed_n")(store.trashed)}` : ""}</span>
+              </div>
+            </div>
+          </section>
+        )}
 
         <section>
           <div className="group">

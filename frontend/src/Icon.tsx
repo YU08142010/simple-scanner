@@ -29,6 +29,10 @@ const P: Record<string, string> = {
   folderopen: "M3 19V5h6l2 2h8v3M3 19l2.5-9H22l-2.5 9z",
   home: "M4 11l8-7 8 7M6 10v10h12V10M10 20v-6h4v6",
   back: "M15 5l-7 7 7 7",
+  info: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v6M12 7.5h.01",
+  merge: "M4 4h8v8H4zM12 12h8v8h-8z",
+  split: "M12 3v18M4 6h5v12H4zM15 6h5v12h-5z",
+  clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2",
 };
 
 export default function Icon({ name, size = 20 }: { name: keyof typeof P | string; size?: number }) {

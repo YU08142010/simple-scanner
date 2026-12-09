@@ -33,6 +33,7 @@ _ADDED_COLUMNS = {
         "scan_status": "VARCHAR(20) NOT NULL DEFAULT 'none'",
         "rev": "INTEGER NOT NULL DEFAULT 0",
         "deleted_at": "TIMESTAMP",
+        "due_date": "DATE",
     }
 }
 

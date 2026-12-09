@@ -199,3 +199,73 @@ def test_legacy_documents_get_a_page(client):
     migrate_pages()  # 2回目は増えない
     with SessionLocal() as db:
         assert len(db.scalars(select(Page)).all()) == 1
+
+
+def test_merge_documents(client):
+    a = upload(client, title="A").json()
+    b = upload(client, title="B").json()
+    client.post(f"/api/documents/{b['id']}/pages", files={"file": ("p.png", png_bytes(), "image/png")})
+    client.patch(f"/api/documents/{a['id']}", json={"tags": ["x"]})
+    client.patch(f"/api/documents/{b['id']}", json={"tags": ["y", "x"]})
+    assert client.post("/api/documents/merge", json={"ids": [a["id"]]}).status_code == 422
+    r = client.post("/api/documents/merge", json={"ids": [a["id"], b["id"]]})
+    assert r.status_code == 201
+    m = r.json()
+    assert m["title"] == "A"
+    assert len(m["pages"]) == 3
+    assert m["tags"] == ["x", "y"]
+    # 元の書類はゴミ箱に入り、戻せる
+    assert [d["id"] for d in client.get("/api/documents").json()] == [m["id"]]
+    assert {d["id"] for d in client.get("/api/documents", params={"trash": True}).json()} == {a["id"], b["id"]}
+    assert client.get(f"/api/documents/{m['id']}/pages/{m['pages'][0]['id']}/file").status_code == 200
+
+
+def test_split_document(client):
+    d = upload(client, title="Doc").json()
+    for _ in range(2):
+        client.post(f"/api/documents/{d['id']}/pages", files={"file": ("p.png", png_bytes(), "image/png")})
+    d = client.get(f"/api/documents/{d['id']}").json()
+    ids = [p["id"] for p in d["pages"]]
+    assert client.post(f"/api/documents/{d['id']}/split", json={"page_ids": ids}).status_code == 409
+    assert client.post(f"/api/documents/{d['id']}/split", json={"page_ids": [9999]}).status_code == 422
+    r = client.post(f"/api/documents/{d['id']}/split", json={"page_ids": [ids[0], ids[2]]})
+    assert r.status_code == 201
+    new = r.json()
+    assert [p["id"] for p in new["pages"]] == [ids[0], ids[2]]
+    assert new["title"] == "Doc (2)"
+    rest = client.get(f"/api/documents/{d['id']}").json()
+    assert [p["id"] for p in rest["pages"]] == [ids[1]]
+    assert client.get(f"/api/documents/{new['id']}/pages/{ids[0]}/file").status_code == 200
+
+
+def test_suggest_tags_and_due():
+    from datetime import date
+
+    from app.routes.documents import _due, _suggest
+
+    text = "領収書\nご請求金額 税込 1,000円\nお支払期限 2027年3月5日\n"
+    s = _suggest(text, {"家"}, ["請求書"])
+    assert "領収書" in s.tags and "請求書" not in s.tags
+    assert s.due == date(2027, 3, 5)
+    assert _due("締切: 12月25日", date(2026, 12, 9)) == date(2026, 12, 25)
+    assert _due("締切: 1月5日", date(2026, 12, 9)) == date(2027, 1, 5)  # 年がなければ直近の日付
+    assert _due("ただの文章", date(2026, 12, 9)) is None
+    assert "家" in _suggest("うちの家の書類", {"家"}).tags
+
+
+def test_due_date_and_list(client):
+    a = upload(client, title="A").json()
+    b = upload(client, title="B").json()
+    client.patch(f"/api/documents/{a['id']}", json={"due_date": "2027-01-10"})
+    client.patch(f"/api/documents/{b['id']}", json={"due_date": "2027-01-05"})
+    r = client.get("/api/documents", params={"due": True}).json()
+    assert [d["title"] for d in r] == ["B", "A"]
+    assert r[0]["due_date"] == "2027-01-05"
+    client.patch(f"/api/documents/{b['id']}", json={"clear_due": True})
+    assert [d["title"] for d in client.get("/api/documents", params={"due": True}).json()] == ["A"]
+
+
+def test_storage_info(client):
+    upload(client)
+    r = client.get("/api/storage").json()
+    assert r["documents"] == 1 and r["images_bytes"] > 0 and r["disk_total"] >= r["disk_used"]

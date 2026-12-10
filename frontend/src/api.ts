@@ -16,6 +16,13 @@ export type StorageInfo = {
   trashed: number;
   images_bytes: number;
 };
+export type UpdateProgress = {
+  tag: string | null;
+  stage: "none" | "fetch" | "build" | "restart" | "done" | "failed";
+  percent: number;
+  done: number;
+  total: number;
+};
 export type Dir = { id: number; parent_id: number | null; name: string };
 export type Page = {
   id: number;
@@ -140,6 +147,7 @@ export const api = {
     req<Doc>(`/api/documents/${id}/scan`, json("POST", { corners, ...o })),
   version: () => req<VersionInfo>("/api/version"),
   checkVersion: () => req<VersionInfo>("/api/version/check", { method: "POST" }),
+  updateProgress: () => req<UpdateProgress>("/api/update/progress"),
   update: () => req<{ updating_to: string }>("/api/update", { method: "POST" }),
   detect: async (blob: Blob) => {
     const f = new FormData();

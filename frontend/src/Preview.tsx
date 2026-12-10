@@ -9,12 +9,14 @@ export default function Preview(props: {
   id: number;
   folderName: string;
   focusPage?: number;
+  folders: { id: number; name: string; depth: number }[];
+  onMoved: () => void;
   reloadKey: unknown;
   onClose: () => void;
   onEdit: () => void;
   onDeleted: () => void;
 }) {
-  const { id, folderName, focusPage, reloadKey, onClose, onEdit, onDeleted } = props;
+  const { id, folderName, focusPage, folders, reloadKey, onMoved, onClose, onEdit, onDeleted } = props;
   const [doc, setDoc] = useState<Doc | null>(null);
   const [error, setError] = useState("");
   const [bars, setBars] = useState(true);
@@ -51,6 +53,17 @@ export default function Preview(props: {
     box.current.querySelectorAll("[data-n]").forEach((el) => ob.observe(el));
     return () => ob.disconnect();
   }, [pageCount]);
+
+  const move = async (value: string) => {
+    if (value === "") return;
+    try {
+      setError("");
+      setDoc(await api.patchDoc(id, { move: true, directory_id: value === "root" ? null : Number(value) }));
+      onMoved();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
 
   const remove = async () => {
     if (!(await ask(doc?.title ?? t("del")))) return;
@@ -89,6 +102,21 @@ export default function Preview(props: {
       <div className={bars ? "pv-bottom" : "pv-bottom hide"}>
         <button onClick={onEdit} title={t("edit")} aria-label={t("edit")}><Icon name="pencil" /></button>
         <button className={info ? "on" : ""} onClick={() => setInfo((v) => !v)} title={t("info")} aria-label={t("info")}><Icon name="info" /></button>
+        <span className="iconsel" title={t("move")}>
+          <Icon name="move" />
+          <select aria-label={t("move")} value="" onChange={(e) => move(e.target.value)}>
+            <option value="">·</option>
+            {doc.directory_id !== null && <option value="root">/</option>}
+            {folders
+              .filter((f) => f.id !== doc.directory_id)
+              .map((f) => (
+                <option key={f.id} value={f.id}>
+                  {"\u3000".repeat(f.depth)}
+                  {f.name}
+                </option>
+              ))}
+          </select>
+        </span>
         <a className="btn" href={api.pdfUrl(id)} title={t("pdf")} aria-label={t("pdf")}><Icon name="pages" /></a>
         <button className="danger" onClick={remove} title={t("del")} aria-label={t("del")}><Icon name="trash" /></button>
       </div>

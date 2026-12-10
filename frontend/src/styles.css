@@ -248,3 +248,5 @@ input.switch:checked::after { transform: translateX(18px); }
   .panel.settings .srow > .seg:only-child { max-width: 640px; }
   .pv-sheet h3 { display: none; }
 }
+.meter span { transition: width 0.4s; }
+.pv-bottom .iconsel { background: rgba(255, 255, 255, 0.15); color: #fff; border: 0; }

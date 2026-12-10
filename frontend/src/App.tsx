@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, Dir, Doc, Page, StorageInfo, VersionInfo } from "./api";
+import { api, Dir, Doc, Page, StorageInfo, UpdateProgress, VersionInfo } from "./api";
 import Camera from "./Camera";
 import Icon from "./Icon";
 import { ask, askChoice, askText, ConfirmHost } from "./Confirm";
@@ -538,31 +538,6 @@ export default function App() {
               <Icon name="trash" /> {docs.length}
             </button>
           )}
-          {!searching && !trashView && !dueView && !picked && (
-            <>
-                            {curDir && (
-                <>
-                  <button onClick={() => renameDir(curDir)} title={t("rename")} aria-label={t("rename")}><Icon name="pencil" /></button>
-                  <span className="iconsel" title={t("move")}>
-                  <Icon name="move" />
-                  <select aria-label={t("move")} value="" onChange={(e) => e.target.value !== "" && moveDir(curDir, e.target.value === "root" ? null : Number(e.target.value))}>
-                    <option value="">·</option>
-                    {curDir.parent_id !== null && <option value="root">/</option>}
-                    {flat
-                      .filter(({ dir }) => !blocked.has(dir.id) && dir.id !== curDir.parent_id)
-                      .map(({ dir, depth }) => (
-                        <option key={dir.id} value={dir.id}>
-                          {"  ".repeat(depth)}
-                          {dir.name}
-                        </option>
-                      ))}
-                  </select>
-                  </span>
-                  <button className="danger" onClick={() => deleteDir(curDir)} title={t("del")} aria-label={t("del")}><Icon name="trash" /></button>
-                </>
-              )}
-            </>
-          )}
         </div>
 
         {error && <div className="error">{error}</div>}
@@ -683,6 +658,11 @@ export default function App() {
           id={view.id}
           folderName={flat.find((f) => f.dir.id === (docs.find((d) => d.id === view.id)?.directory_id ?? treeDocs.find((d) => d.id === view.id)?.directory_id))?.dir.name ?? "/"}
           focusPage={view.page}
+          folders={flat.map(({ dir, depth }) => ({ id: dir.id, name: dir.name, depth }))}
+          onMoved={() => {
+            loadDocs();
+            loadDirs();
+          }}
           reloadKey={docs}
           onClose={() => setView(null)}
           onEdit={() => setOpen(view.id)}
@@ -1108,6 +1088,8 @@ function SettingsPanel(props: { value: Settings; onChange: (v: Settings) => void
   });
   const updating = target !== null;
   const [checking, setChecking] = useState(false);
+  const [progress, setProgress] = useState<UpdateProgress | null>(null);
+  const [offline, setOffline] = useState(false); // 再起動中で、サーバーに接続できない
   const [verError, setVerError] = useState("");
   const [store, setStore] = useState<StorageInfo | null>(null);
 
@@ -1146,6 +1128,36 @@ function SettingsPanel(props: { value: Settings; onChange: (v: Settings) => void
     }, 3000);
     return () => clearInterval(timer);
   }, [target]);
+
+  // 実際の進み具合(サーバーが更新のログから数える)を、1秒ごとに取る
+  useEffect(() => {
+    if (target === null) return;
+    setProgress(null);
+    const look = async () => {
+      try {
+        const p = await api.updateProgress();
+        setOffline(false);
+        if (p.tag !== `v${target}`) return; // 前回の更新の記録は使わない
+        setProgress(p);
+        if (p.stage === "failed") {
+          localStorage.removeItem("simple-scanner.updating");
+          setTarget(null);
+          setVerError(t("up_failed"));
+        }
+      } catch {
+        setOffline(true); // 直前の値のまま待つ
+      }
+    };
+    look();
+    const timer = setInterval(look, 1000);
+    return () => clearInterval(timer);
+  }, [target]);
+
+  const stageLabel = () => {
+    if (offline || progress?.stage === "restart" || progress?.stage === "done") return t("up_restart");
+    if (progress?.stage === "build") return t("up_build")(progress.done, progress.total);
+    return progress?.stage === "fetch" ? t("up_fetch") : t("up_wait");
+  };
 
   const startUpdate = async () => {
     if (!ver?.latest) return;
@@ -1261,6 +1273,17 @@ function SettingsPanel(props: { value: Settings; onChange: (v: Settings) => void
                 </button>
               </span>
             </div>
+            {updating && (
+              <div className="srow col">
+                <div className="meter" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress?.percent ?? 0}>
+                  <span style={{ width: `${progress?.percent ?? 0}%` }} />
+                </div>
+                <div className="meter-label">
+                  <span>{stageLabel()}</span>
+                  <span>{progress?.percent ?? 0}%</span>
+                </div>
+              </div>
+            )}
           </div>
           {verError && <div className="error">{verError}</div>}
         </section>

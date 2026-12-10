@@ -28,6 +28,8 @@ services:
       UPDATER_TOKEN: ${UPDATER_TOKEN:-}
     volumes:
       - ${STORAGE_PATH:-./data/files}:/data/files
+      # 更新の進み具合を表示するために、updater が書くログを読み取り専用で見る
+      - ./data:/data/host:ro
 
   frontend:
     build:

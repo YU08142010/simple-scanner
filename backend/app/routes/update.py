@@ -5,10 +5,11 @@ import threading
 import time
 import urllib.request
 from datetime import datetime, timezone
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 
-from .. import version
+from .. import update_progress, version
 
 router = APIRouter(tags=["update"])
 
@@ -16,6 +17,7 @@ GITHUB_REPO = os.getenv("GITHUB_REPO", "YU08142010/simple-scanner")
 UPDATER_URL = os.getenv("UPDATER_URL", "")
 UPDATER_TOKEN = os.getenv("UPDATER_TOKEN", "")
 CHECK_INTERVAL_SEC = 3600
+UPDATE_LOG = Path(os.getenv("UPDATE_LOG", "/data/host/update.log"))
 
 _state: dict = {"latest": None, "url": None, "checked_at": None, "error": None}
 _lock = threading.Lock()
@@ -73,6 +75,18 @@ def get_version():
 def check_now():
     check()
     return _payload()
+
+
+@router.get("/update/progress")
+def progress():
+    """いま(または直近)の更新の進み具合。ログの末尾だけを読む。"""
+    try:
+        with UPDATE_LOG.open("rb") as f:
+            f.seek(max(0, UPDATE_LOG.stat().st_size - 300_000))
+            log = f.read().decode(errors="replace")
+    except OSError:
+        log = ""
+    return update_progress.parse(log)
 
 
 @router.post("/update", status_code=202)

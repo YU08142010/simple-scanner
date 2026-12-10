@@ -30,6 +30,7 @@ export type AiConfig = {
   keys: Record<AiProvider, boolean>;
   model: string;
   models: string[];
+  pages: number;
   ready: boolean;
 };
 export type AiPlanItem = { tool: string; args: unknown; label: string; ref?: string };
@@ -83,7 +84,7 @@ const json = (method: string, body: unknown): RequestInit => ({
 
 export const api = {
   aiConfig: () => req<AiConfig>("/api/ai/config"),
-  aiPatch: (b: { enabled?: boolean; provider?: AiProvider; model?: string }) => req<AiConfig>("/api/ai/config", json("PATCH", b)),
+  aiPatch: (b: { enabled?: boolean; provider?: AiProvider; model?: string; pages?: number }) => req<AiConfig>("/api/ai/config", json("PATCH", b)),
   aiRefreshModels: () => req<AiConfig>("/api/ai/models/refresh", { method: "POST" }),
   aiSetKey: (provider: AiProvider, key: string) => req<AiConfig>("/api/ai/key", json("PUT", { provider, key })),
   aiKey: (provider: AiProvider) => req<{ key: string }>(`/api/ai/key/${provider}`),

@@ -298,3 +298,14 @@ def test_images_per_request_are_limited(client, ai):
     ai.replies = [claude_calls(*[("get_document", {"document_id": doc})] * 12), claude_text("ok")]
     client.post("/api/ai/chat", json={"message": "読んで"})
     assert json.dumps(ai.requests[1]["messages"]).count('"image/jpeg"') == 10
+
+
+def test_number_of_pages_to_read_is_configurable(client, ai):
+    assert client.get("/api/ai/config").json()["pages"] == 3
+    assert client.patch("/api/ai/config", json={"pages": 7}).status_code == 422
+    assert client.patch("/api/ai/config", json={"pages": 5}).json()["pages"] == 5
+    ids = [upload(client, title=str(i)).json()["id"] for i in range(6)]
+    doc = client.post("/api/documents/merge", json={"ids": ids}).json()["id"]
+    ai.replies = [claude_calls(("get_document", {"document_id": str(doc)})), claude_text("ok")]
+    client.post("/api/ai/chat", json={"message": "読んで"})
+    assert json.dumps(ai.requests[1]["messages"]).count('"image/jpeg"') == 5

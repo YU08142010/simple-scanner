@@ -106,6 +106,16 @@ export default function AiSettings(props: { onChange: (c: AiConfig) => void }) {
                     ))}
                   </select>
                 </label>
+                <div className="srow">
+                  <span>{t("ai_pages")}</span>
+                  <div className="seg">
+                    {[1, 3, 5, 10].map((n) => (
+                      <button key={n} className={n === config.pages ? "on" : ""} onClick={() => run(async () => apply(await api.aiPatch({ pages: n })))} disabled={busy}>
+                        {n}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </>
             ) : (
               <form className="srow" onSubmit={(e) => (e.preventDefault(), input.trim() && verify())}>

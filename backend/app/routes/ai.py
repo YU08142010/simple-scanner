@@ -44,6 +44,7 @@ def _config(row: AiSetting) -> dict:
         "keys": {p: bool(data.get(p, {}).get("key")) for p in providers.PROVIDERS},
         "model": cur.get("model", ""),
         "models": cur.get("models", []),
+        "pages": data.get("pages", tools.DEFAULT_PAGES),
         "ready": bool(row.enabled and cur.get("key")),
     }
 
@@ -57,6 +58,7 @@ class ConfigPatch(BaseModel):
     enabled: bool | None = None
     provider: str | None = None
     model: str | None = None
+    pages: int | None = None
 
 
 class KeyIn(BaseModel):
@@ -95,6 +97,10 @@ def patch_config(body: ConfigPatch, db: Session = Depends(get_db)):
             raise HTTPException(422, "unknown model")
         cur["model"] = body.model
         row.data = json.dumps(data)
+    if body.pages is not None:
+        if body.pages not in tools.PAGE_CHOICES:
+            raise HTTPException(422, "unknown number of pages")
+        row.data = json.dumps(json.loads(row.data) | {"pages": body.pages})
     db.commit()
     return _config(row)
 
@@ -166,7 +172,8 @@ def delete_key(provider: str, db: Session = Depends(get_db)):
 @router.post("/chat")
 def chat(body: ChatIn, db: Session = Depends(get_db)):
     row = _row(db)
-    cur = json.loads(row.data).get(row.provider, {})
+    data = json.loads(row.data)
+    cur = data.get(row.provider, {})
     if not (row.enabled and cur.get("key")):
         raise HTTPException(409, "AI is not set up")
 
@@ -176,7 +183,7 @@ def chat(body: ChatIn, db: Session = Depends(get_db)):
         head += f"\n[result of your previous proposal]\n{body.note}"
     history = [*body.history, providers.user_message(row.provider, f"{head}\n\n{body.message}")]
 
-    session = tools.ToolSession(db, body.lang)
+    session = tools.ToolSession(db, body.lang, data.get("pages", tools.DEFAULT_PAGES))
     texts: list[str] = []
     try:
         for _ in range(MAX_STEPS):

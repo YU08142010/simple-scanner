@@ -20,8 +20,9 @@ from ..schemas import DirectoryIn, DirectoryPatch, DocumentPatch, MergeIn, Split
 UID = config.DEFAULT_USER_ID
 MAX_LIST = 100
 MAX_TEXT = 8000
-PAGES_WITH_TEXT = 3  # 書類を読むときに一緒に渡すページ画像の数
-MAX_IMAGES = 10  # 1回の依頼で渡すページ画像の上限(会話が大きくなりすぎないように)
+PAGE_CHOICES = (1, 3, 5, 10)  # 書類を読むときに一緒に渡すページ画像の数(設定で選ぶ)
+DEFAULT_PAGES = 3
+MIN_IMAGE_LIMIT = 10  # 1回の依頼で渡すページ画像の上限は、これか、設定の2倍の大きいほう(会話が大きくなりすぎないように)
 
 
 def _spec(name: str, description: str, required: tuple = (), /, **props) -> dict:
@@ -171,8 +172,10 @@ def _date(value: str) -> date | None:
 class ToolSession:
     """1回の依頼の間の、ツールの実行と予定。"""
 
-    def __init__(self, db: Session, lang: str = "ja"):
+    def __init__(self, db: Session, lang: str = "ja", pages: int = DEFAULT_PAGES):
         self.db = db
+        self.pages = pages
+        self.max_images = max(MIN_IMAGE_LIMIT, pages * 2)
         self.words = _LABELS.get(lang, _LABELS["en"])
         self.plan: list[dict] = []
         self.refs: dict[str, str] = {}  # new:N -> これから作るものの名前
@@ -241,8 +244,8 @@ class ToolSession:
         d = self._doc(args["document_id"])
         info = self._brief(d) | {"in_trash": d.deleted_at is not None, "ocr_text": d.ocr_text[:MAX_TEXT]}
         images = []
-        for p in d.pages[:PAGES_WITH_TEXT]:
-            if self.images >= MAX_IMAGES:
+        for p in d.pages[: self.pages]:
+            if self.images >= self.max_images:
                 break
             try:
                 images.append(self._image(p))
@@ -257,7 +260,7 @@ class ToolSession:
         n = _int(args.get("page_number") or 1)
         if not 1 <= n <= len(d.pages):
             raise ToolError(f"this document has {len(d.pages)} pages")
-        if self.images >= MAX_IMAGES:
+        if self.images >= self.max_images:
             raise ToolError("no more images in this request")
         return f"Page {n} of document {d.id}", [self._image(d.pages[n - 1])]
 

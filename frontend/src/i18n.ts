@@ -82,6 +82,21 @@ const ja = {
   split: "ページを抜き出す",
   due: "期限",
   notices: "通知",
+  ai: "AI",
+  ai_enable: "AI機能",
+  api_key: "APIキー",
+  verify: "認証",
+  show_key: "キーを表示",
+  hide_key: "キーを隠す",
+  q_delete_key: (n: string) => `${n} のAPIキーを削除してもいいですか?`,
+  model: "モデル",
+  new_chat: "新しい会話",
+  ai_input: "やってほしいこと",
+  send: "送信",
+  ai_plan: "AIが以下の操作を行おうとしています",
+  ai_run: "実行",
+  ai_cancelled: "キャンセルしました",
+  ai_skipped: "未実行",
   no_notices: "通知はありません",
   copy_image: "画像をコピー",
   copy_failed: "コピーできませんでした",
@@ -179,6 +194,21 @@ const en: typeof ja = {
   split: "Extract pages",
   due: "Due",
   notices: "Notifications",
+  ai: "AI",
+  ai_enable: "AI features",
+  api_key: "API key",
+  verify: "Verify",
+  show_key: "Show key",
+  hide_key: "Hide key",
+  q_delete_key: (n: string) => `Delete the ${n} API key?`,
+  model: "Model",
+  new_chat: "New chat",
+  ai_input: "What should I do?",
+  send: "Send",
+  ai_plan: "The AI wants to do the following",
+  ai_run: "Run",
+  ai_cancelled: "Cancelled",
+  ai_skipped: "Not run",
   no_notices: "No notifications",
   copy_image: "Copy image",
   copy_failed: "Could not copy the image",
@@ -206,5 +236,7 @@ export function setLang(l: Lang) {
   current = resolveLang(l);
   document.documentElement.lang = current;
 }
+
+export const currentLang = () => current;
 
 export const t = <K extends keyof typeof ja>(k: K): (typeof ja)[K] => dicts[current][k];

@@ -10,6 +10,17 @@ A server-hosted application for photographing paper documents with a smartphone,
 - Organize documents in directories (folders), like a file system, and browse them that way
 - Browse, view, and search the stored documents
 - Extract text from images with OCR and search it in full text
+- Ask an AI to find, read, and organize documents (optional)
+
+## AI Chat
+
+Turn on AI features in Settings, pick Claude, ChatGPT, or Gemini, and enter your API key. Once the key is verified, an AI button appears in the header.
+
+- Ask in plain words, for example "move the receipts into an Expenses folder". The conversation keeps its context, so "now delete that one" works
+- Searching and reading run automatically. Changes (rename, move, tags, dates, merge, split, trash, folder operations) are listed in order and run only after you approve them
+- The AI cannot permanently delete anything
+- Document text, and page images when the AI needs them, are sent to the service you chose, and its API charges apply
+- The key is stored in the server's database. The app has no login, so anyone who can open the site can reveal it
 
 ## Premises and Policies
 
@@ -44,7 +55,7 @@ simple-scanner/
 
 ## Updating
 
-Releases are tagged `v1.0`, `v1.1`, ... on GitHub. The server checks for new releases about every 6 hours; when one exists, Settings shows an update button.
+Releases are tagged `v1.0`, `v1.1`, ... on GitHub. The server checks for new releases about every hour; when one exists, Settings shows an update button.
 
 To update from the command line instead, run on the server:
 

@@ -1,0 +1,200 @@
+"""AI 機能のテスト。各社の API は、providers._send を差し替えてまねる。"""
+import json
+
+import pytest
+
+from app.ai import providers
+from test_api import upload
+
+MODELS = {
+    "claude": {"data": [{"id": "claude-opus-5-5"}, {"id": "claude-haiku-5-5"}]},
+    "openai": {"data": [{"id": "gpt-5"}, {"id": "gpt-5.2"}, {"id": "gpt-5-audio"}, {"id": "dall-e-3"}]},
+    "gemini": {"models": [{"name": "models/gemini-flash-latest", "supportedGenerationMethods": ["generateContent"]}]},
+}
+
+
+class Fake:
+    """AI の返事を、順番に返す。"""
+
+    def __init__(self, provider="claude"):
+        self.provider = provider
+        self.replies: list = []
+        self.requests: list[dict] = []
+
+    def __call__(self, method, url, headers, body=None):
+        if method == "GET":
+            if "bad" in str(headers):
+                raise providers.AIError("401: invalid key")
+            return MODELS[self.provider]
+        self.requests.append(json.loads(json.dumps(body)))
+        return self.replies.pop(0)
+
+
+def claude_calls(*calls):
+    return {
+        "stop_reason": "tool_use",
+        "content": [
+            {"type": "thinking", "thinking": "", "signature": "sig"},
+            *({"type": "tool_use", "id": f"t{i}", "name": n, "input": a} for i, (n, a) in enumerate(calls)),
+        ],
+    }
+
+
+def claude_text(text):
+    return {"stop_reason": "end_turn", "content": [{"type": "text", "text": text}]}
+
+
+@pytest.fixture
+def ai(client, monkeypatch):
+    fake = Fake()
+    monkeypatch.setattr(providers, "_send", fake)
+    client.patch("/api/ai/config", json={"enabled": True})
+    assert client.put("/api/ai/key", json={"provider": "claude", "key": "sk-test"}).status_code == 200
+    return fake
+
+
+def test_key_setup_reveal_delete(client, monkeypatch):
+    monkeypatch.setattr(providers, "_send", Fake())
+    assert client.get("/api/ai/config").json()["ready"] is False
+    client.patch("/api/ai/config", json={"enabled": True})
+    r = client.put("/api/ai/key", json={"provider": "claude", "key": "bad"})
+    assert r.status_code == 400 and "invalid key" in r.json()["detail"]
+    assert client.get("/api/ai/key/claude").status_code == 404  # 認証に失敗したキーは保存しない
+    c = client.put("/api/ai/key", json={"provider": "claude", "key": " sk-test "}).json()
+    assert c["ready"] and c["model"] == "claude-opus-5-5"
+    assert "sk-test" not in json.dumps(c)
+    assert client.get("/api/ai/key/claude").json()["key"] == "sk-test"
+    assert client.patch("/api/ai/config", json={"model": "claude-haiku-5-5"}).json()["model"] == "claude-haiku-5-5"
+    assert client.patch("/api/ai/config", json={"model": "nope"}).status_code == 422
+    assert client.delete("/api/ai/key/claude").json()["ready"] is False
+
+
+def test_changes_wait_for_approval_then_run_in_order(client, ai):
+    doc = upload(client, title="レシート").json()
+    ai.replies = [
+        claude_calls(("search_documents", {"query": "レシート"})),
+        claude_calls(("create_folder", {"name": "経費"})),
+        claude_calls(
+            ("move_document", {"document_id": str(doc["id"]), "folder_id": "new:1"}),
+            ("rename_document", {"document_id": str(doc["id"]), "title": "電気料金"}),
+        ),
+        claude_text("まとめました"),
+    ]
+    r = client.post("/api/ai/chat", json={"message": "レシートを経費にまとめて"}).json()
+    assert [p["tool"] for p in r["plan"]] == ["create_folder", "move_document", "rename_document"]
+    assert r["plan"][1]["label"] == "「レシート」を「経費」へ移動"
+    # 承認前は何も変わらない
+    assert client.get("/api/directories").json() == []
+    assert client.get(f"/api/documents/{doc['id']}").json()["title"] == "レシート"
+
+    done = client.post("/api/ai/execute", json={"plan": r["plan"]}).json()
+    assert [x["status"] for x in done["results"]] == ["done", "done", "done"]
+    folder = client.get("/api/directories").json()[0]
+    after = client.get(f"/api/documents/{doc['id']}").json()
+    assert (after["title"], after["directory_id"]) == ("電気料金", folder["id"])
+    assert f"new:1 is now id {folder['id']}" in done["note"]
+
+
+def test_context_is_kept_between_requests(client, ai):
+    doc = upload(client, title="A").json()
+    ai.replies = [claude_calls(("get_document", {"document_id": str(doc["id"])})), claude_text("A です")]
+    first = client.post("/api/ai/chat", json={"message": "Aを見て"}).json()
+    ai.replies = [claude_calls(("trash_document", {"document_id": str(doc["id"])})), claude_text("削除します")]
+    client.post("/api/ai/chat", json={"message": "それを削除して", "history": first["history"], "note": "cancelled"})
+    sent = json.dumps(ai.requests[2]["messages"], ensure_ascii=False)
+    assert "Aを見て" in sent and "A です" in sent and "それを削除して" in sent and "cancelled" in sent
+    # 思考ブロックとツールの結果も、そのまま渡る
+    assert ai.requests[2]["messages"][: len(first["history"])] == first["history"]
+    assert "signature" in sent and "tool_result" in sent
+
+
+def test_unknown_document_is_not_planned(client, ai):
+    ai.replies = [claude_calls(("trash_document", {"document_id": "999"})), claude_text("見つかりません")]
+    r = client.post("/api/ai/chat", json={"message": "消して"}).json()
+    assert r["plan"] == []
+    assert "not found" in json.dumps(ai.requests[1]["messages"])
+
+
+def test_execution_stops_at_failure_and_never_erases(client, ai):
+    a = upload(client, title="a").json()
+    b = upload(client, title="b").json()
+    client.delete(f"/api/documents/{a['id']}")  # a はゴミ箱
+    plan = [
+        {"tool": "trash_document", "args": {"document_id": str(a["id"])}, "label": "1"},
+        {"tool": "trash_document", "args": {"document_id": str(b["id"])}, "label": "2"},
+    ]
+    r = client.post("/api/ai/execute", json={"plan": plan}).json()["results"]
+    assert [x["status"] for x in r] == ["failed", "skipped"]
+    assert client.get(f"/api/documents/{a['id']}").status_code == 200  # 完全には消えない
+    assert client.get(f"/api/documents/{b['id']}").json()["deleted_at"] is None
+
+
+def test_view_page_sends_image(client, ai):
+    doc = upload(client).json()
+    ai.replies = [claude_calls(("view_page", {"document_id": str(doc["id"])})), claude_text("白紙です")]
+    client.post("/api/ai/chat", json={"message": "見て"})
+    assert '"media_type": "image/jpeg"' in json.dumps(ai.requests[1]["messages"])
+
+
+def test_endless_tool_use_is_stopped(client, ai):
+    ai.replies = [claude_calls(("list_folders", {})) for _ in range(20)]
+    assert client.post("/api/ai/chat", json={"message": "x"}).status_code == 502
+    assert len(ai.requests) == 15
+
+
+@pytest.mark.parametrize("provider", ["openai", "gemini"])
+def test_other_providers_tool_loop(client, monkeypatch, provider):
+    fake = Fake(provider)
+    monkeypatch.setattr(providers, "_send", fake)
+    client.patch("/api/ai/config", json={"enabled": True})
+    c = client.put("/api/ai/key", json={"provider": provider, "key": "k"}).json()
+    assert c["model"] == ("gpt-5.2" if provider == "openai" else "gemini-flash-latest")
+    doc = upload(client, title="x").json()
+    args = {"document_id": str(doc["id"])}
+    if provider == "openai":
+        call = lambda name: {"id": name, "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
+        fake.replies = [
+            {"choices": [{"message": {"content": None, "tool_calls": [call("view_page"), call("trash_document")]}}]},
+            {"choices": [{"message": {"content": "ok"}}]},
+        ]
+    else:
+        fake.replies = [
+            {"candidates": [{"content": {"parts": [
+                {"functionCall": {"name": "view_page", "args": args}, "thoughtSignature": "s"},
+                {"functionCall": {"name": "trash_document", "args": args}},
+            ]}}]},
+            {"candidates": [{"content": {"parts": [{"text": "ok"}]}}]},
+        ]
+    r = client.post("/api/ai/chat", json={"message": "x"}).json()
+    assert r["text"] == "ok" and [p["tool"] for p in r["plan"]] == ["trash_document"]
+    sent = json.dumps(fake.requests[1])
+    assert ("image_url" if provider == "openai" else "inlineData") in sent
+    assert ('"role": "tool"' if provider == "openai" else "thoughtSignature") in sent
+
+
+def test_every_change_tool_runs(client, ai):
+    a = str(upload(client, title="a").json()["id"])
+    b = str(upload(client, title="b").json()["id"])
+    ai.replies = [
+        claude_calls(
+            ("create_folder", {"name": "f"}),
+            ("create_folder", {"name": "g"}),
+            ("rename_folder", {"folder_id": "new:2", "name": "h"}),
+            ("move_folder", {"folder_id": "new:2", "parent_id": "new:1"}),
+            ("delete_folder", {"folder_id": "new:2"}),
+            ("set_tags", {"document_id": a, "tags": ["t1", "t2"]}),
+            ("set_date", {"document_id": a, "date": "2026-01-02"}),
+            ("set_due_date", {"document_id": a, "date": "2026-03-04"}),
+            ("duplicate_document", {"document_id": a}),
+            ("merge_documents", {"document_ids": [a, b]}),
+            ("split_document", {"document_id": "new:4", "page_numbers": [2]}),
+            ("move_document", {"document_id": "new:5", "folder_id": "new:1"}),
+            ("trash_document", {"document_id": "new:3"}),
+            ("restore_document", {"document_id": "new:3"}),
+        ),
+        claude_text("ok"),
+    ]
+    plan = client.post("/api/ai/chat", json={"message": "x", "lang": "en"}).json()["plan"]
+    assert len(plan) == 14 and plan[0]["label"] == 'Create the folder "f" in "/"'
+    results = client.post("/api/ai/execute", json={"plan": plan}).json()["results"]
+    assert [(r["status"], r["error"]) for r in results] == [("done", "")] * 14

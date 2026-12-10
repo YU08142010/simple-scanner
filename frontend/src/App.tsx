@@ -1,9 +1,11 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, Dir, Doc, Page, StorageInfo, UpdateProgress, VersionInfo } from "./api";
+import { AiConfig, api, Dir, Doc, Page, StorageInfo, UpdateProgress, VersionInfo } from "./api";
 import Camera from "./Camera";
 import Icon from "./Icon";
 import { ask, askChoice, askText, ConfirmHost } from "./Confirm";
 import Notices, { buildNotices, dueClass } from "./Notices";
+import AiChat from "./AiChat";
+import AiSettings from "./AiSettings";
 import Preview from "./Preview";
 import DocMenu, { MenuTarget } from "./DocMenu";
 import FolderMenu, { FolderTarget } from "./FolderMenu";
@@ -67,6 +69,9 @@ export default function App() {
   const [camera, setCamera] = useState<{ armed: boolean; mode: "single" | "multi"; docId?: number } | null>(null);
   const [trashView, setTrashView] = useState(false);
   const [showNotices, setShowNotices] = useState(false);
+  const [ai, setAi] = useState<AiConfig | null>(null);
+  const [showAi, setShowAi] = useState(false);
+  useEffect(() => void api.aiConfig().then(setAi).catch(() => {}), []);
   const [view, setView] = useState<{ id: number; page?: number } | null>(null); // プレビュー
   const [storageWarn, setStorageWarn] = useState(false);
   const [updateLatest, setUpdateLatest] = useState<string | null>(null); // 更新できる新しい版があるとき、その版
@@ -417,7 +422,7 @@ export default function App() {
       </aside>
 
       <main>
-        <header>
+        <header className={ai?.ready ? "has-ai" : ""}>
           <button className="icon menu-btn" onClick={() => setMenu(!menu)} aria-label="menu">
             <Icon name="menu" />
           </button>
@@ -444,6 +449,11 @@ export default function App() {
             <Icon name="bell" />
             {urgent && <span className={urgent === "over" ? "dot" : "dot warn"} />}
           </button>
+          {ai?.ready && (
+            <button className={showAi ? "chip active" : ""} onClick={() => setShowAi(!showAi)} title={t("ai")} aria-label={t("ai")}>
+              <Icon name="ai" />
+            </button>
+          )}
           <button
             className="withdot"
             onClick={() => setShowSettings(true)}
@@ -599,7 +609,12 @@ export default function App() {
         />
       )}
 
-      {showSettings && <SettingsPanel value={settings} onChange={changeSettings} onClose={() => setShowSettings(false)} />}
+      {showSettings && <SettingsPanel value={settings} onChange={changeSettings} onAi={setAi} onClose={() => setShowSettings(false)} />}
+
+      {ai?.ready && (
+        // サービスやモデルを変えると会話の形式が変わるので、作り直す
+        <AiChat key={`${ai.provider}:${ai.model}`} open={showAi} onClose={() => setShowAi(false)} onChanged={() => reload.current()} />
+      )}
 
       {camera && (
         <Camera
@@ -1079,7 +1094,7 @@ function bytes(n: number): string {
 
 const REPO_URL = "https://github.com/YU08142010/simple-scanner";
 
-function SettingsPanel(props: { value: Settings; onChange: (v: Settings) => void; onClose: () => void }) {
+function SettingsPanel(props: { value: Settings; onChange: (v: Settings) => void; onAi: (c: AiConfig) => void; onClose: () => void }) {
   const { value, onChange, onClose } = props;
   const [ver, setVer] = useState<VersionInfo | null>(null);
   // 更新中の版。閉じても、開き直したときに続きを見られるよう端末に覚える
@@ -1238,6 +1253,8 @@ function SettingsPanel(props: { value: Settings; onChange: (v: Settings) => void
             </div>
           </div>
         </section>
+
+        <AiSettings onChange={props.onAi} />
 
         {store && (
           <section>

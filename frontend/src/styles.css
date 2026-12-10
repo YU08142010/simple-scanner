@@ -297,3 +297,36 @@ button.notice:hover { background: #f3f4f6; }
   header { gap: 4px; padding-left: 8px; padding-right: 8px; }
   header button { flex: none; min-width: 36px; padding-left: 7px; padding-right: 7px; }
 }
+
+/* AI チャット */
+.ai-chat { position: fixed; inset: 0; z-index: 20; background: #fff; display: flex; flex-direction: column; }
+@media (min-width: 900px) { .ai-chat { left: auto; width: 420px; border-left: 1px solid #e5e7eb; box-shadow: -8px 0 24px rgba(0, 0, 0, 0.08); } }
+.ai-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid #e5e7eb; }
+.ai-head h2 { flex: 1; margin: 0; font-size: 17px; }
+.ai-log { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.ai-msg { max-width: 88%; padding: 8px 12px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+.ai-msg.user { align-self: flex-end; background: #2563eb; color: #fff; }
+.ai-msg.ai { align-self: flex-start; background: #f3f4f6; }
+.ai-plan { border: 1px solid #d1d5db; border-radius: 12px; padding: 12px; }
+.ai-plan p { margin: 0 0 8px; font-weight: 600; font-size: 14px; }
+.ai-plan ol { margin: 0 0 10px; padding-left: 22px; font-size: 14px; line-height: 1.6; }
+.ai-plan li { overflow-wrap: anywhere; }
+.ai-plan li svg { vertical-align: middle; margin-left: 6px; color: #16a34a; }
+.ai-plan li small { display: block; color: #6b7280; }
+.ai-plan li.failed small { color: #dc2626; }
+.ai-input { display: flex; gap: 8px; align-items: flex-end; padding: 10px 12px; padding-bottom: max(10px, env(safe-area-inset-bottom)); border-top: 1px solid #e5e7eb; }
+.ai-input textarea { flex: 1; min-width: 0; resize: none; font-size: 16px; }
+.ai-wait { display: flex; gap: 5px; padding: 6px 2px; }
+.ai-wait span { width: 8px; height: 8px; border-radius: 50%; background: #9ca3af; animation: ai-wait 1s infinite ease-in-out; }
+.ai-wait span:nth-child(2) { animation-delay: 0.15s; }
+.ai-wait span:nth-child(3) { animation-delay: 0.3s; }
+@keyframes ai-wait { 0%, 80%, 100% { opacity: 0.3; } 40% { opacity: 1; } }
+.ai-key { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
+.ai-key-input { flex: 1; min-width: 0; }
+.srow select { min-width: 0; max-width: 70%; margin-left: auto; }
+/* スマホ: AI ボタンがあるときは、検索欄を2段目にする */
+@media (max-width: 480px) {
+  header.has-ai { flex-wrap: wrap; }
+  header.has-ai input[type="search"] { order: 10; flex-basis: 100%; }
+  header.has-ai .menu-btn { margin-right: auto; }
+}

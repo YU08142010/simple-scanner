@@ -7,7 +7,7 @@ from fastapi.responses import StreamingResponse
 
 from . import config, events
 from .db import Base, engine, ensure_columns, migrate_pages
-from .routes import detect, directories, documents, storage_info, update
+from .routes import ai, detect, directories, documents, storage_info, update
 import threading
 
 
@@ -42,6 +42,7 @@ app.include_router(documents.router, prefix="/api")
 app.include_router(detect.router, prefix="/api")
 app.include_router(update.router, prefix="/api")
 app.include_router(storage_info.router, prefix="/api")
+app.include_router(ai.router, prefix="/api")
 
 
 @app.middleware("http")

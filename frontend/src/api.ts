@@ -23,6 +23,17 @@ export type UpdateProgress = {
   done: number;
   total: number;
 };
+export type AiProvider = "claude" | "openai" | "gemini";
+export type AiConfig = {
+  enabled: boolean;
+  provider: AiProvider;
+  keys: Record<AiProvider, boolean>;
+  model: string;
+  models: string[];
+  ready: boolean;
+};
+export type AiPlanItem = { tool: string; args: unknown; label: string; ref?: string };
+export type AiResult = { label: string; status: "done" | "failed" | "skipped"; error: string };
 export type Dir = { id: number; parent_id: number | null; name: string };
 export type Page = {
   id: number;
@@ -71,6 +82,15 @@ const json = (method: string, body: unknown): RequestInit => ({
 });
 
 export const api = {
+  aiConfig: () => req<AiConfig>("/api/ai/config"),
+  aiPatch: (b: { enabled?: boolean; provider?: AiProvider; model?: string }) => req<AiConfig>("/api/ai/config", json("PATCH", b)),
+  aiSetKey: (provider: AiProvider, key: string) => req<AiConfig>("/api/ai/key", json("PUT", { provider, key })),
+  aiKey: (provider: AiProvider) => req<{ key: string }>(`/api/ai/key/${provider}`),
+  aiDeleteKey: (provider: AiProvider) => req<AiConfig>(`/api/ai/key/${provider}`, { method: "DELETE" }),
+  aiChat: (message: string, history: unknown[], note: string, lang: string) =>
+    req<{ history: unknown[]; text: string; plan: AiPlanItem[] }>("/api/ai/chat", json("POST", { message, history, note, lang })),
+  aiExecute: (plan: AiPlanItem[]) =>
+    req<{ results: AiResult[]; note: string }>("/api/ai/execute", json("POST", { plan })),
   dirs: () => req<Dir[]>("/api/directories"),
   createDir: (name: string, parent_id: number | null) =>
     req<Dir>("/api/directories", json("POST", { name, parent_id })),

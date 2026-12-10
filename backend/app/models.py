@@ -1,6 +1,6 @@
 from datetime import date, datetime, timezone
 
-from sqlalchemy import Date, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -69,3 +69,14 @@ class Page(Base):
     ocr_status: Mapped[str] = mapped_column(String(20), default="pending")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     document: Mapped[Document] = relationship(back_populates="pages")
+
+
+class AiSetting(Base):
+    """AI 機能の設定。キーはサービスごとに data(JSON)に持つ。"""
+
+    __tablename__ = "ai_settings"
+
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    provider: Mapped[str] = mapped_column(String(20), default="claude")
+    data: Mapped[str] = mapped_column(Text, default="{}")  # {サービス: {key, model, models}}

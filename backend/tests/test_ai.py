@@ -246,9 +246,9 @@ def test_deleting_a_folder_with_contents_lists_each_deletion_first(client, ai):
     ai.replies = [claude_calls(("delete_folder", {"folder_id": str(top)})), claude_text("ok")]
     plan = client.post("/api/ai/chat", json={"message": "英語を消去して"}).json()["plan"]
     assert [p["label"] for p in plan] == [
-        "「単語」を削除(ゴミ箱へ)",
+        "「単語」を削除",
         "フォルダ「小テスト」を削除",
-        "「提出物」を削除(ゴミ箱へ)",
+        "「提出物」を削除",
         "フォルダ「英語」を削除",
     ]
     results = client.post("/api/ai/execute", json={"plan": plan}).json()["results"]

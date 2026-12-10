@@ -114,13 +114,12 @@ export default function App() {
       return true;
     });
   }, [flat, dirs, expanded]);
+  // フォルダは、1回押すだけで選んで開閉を切り替える(選択中かどうかは関係ない)
   const clickDir = (id: number) => {
-    const selected = cur === id && !searching && !trashView && !dueView;
     select(id);
-    // 選んでいないフォルダは開く。すでに選んでいるフォルダは、開閉を切り替える
     setOpenDirs((cur) => {
       const n = new Set(cur);
-      selected && n.has(id) ? n.delete(id) : n.add(id);
+      n.has(id) ? n.delete(id) : n.add(id);
       return n;
     });
   };

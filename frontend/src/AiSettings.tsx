@@ -33,6 +33,12 @@ export default function AiSettings(props: { onChange: (c: AiConfig) => void }) {
     run(async () => apply(await api.aiConfig()));
   }, []);
 
+  // 設定を開いたときとサービスを切り替えたときに、モデル一覧を裏で取り直す(新しいモデルに対応するため)
+  const refreshFor = config?.enabled && config.keys[config.provider] ? config.provider : null;
+  useEffect(() => {
+    if (refreshFor) api.aiRefreshModels().then(apply).catch(() => {});
+  }, [refreshFor]);
+
   if (!config) return null;
   const provider = config.provider;
   const saved = config.keys[provider];

@@ -98,6 +98,29 @@ def patch_config(body: ConfigPatch, db: Session = Depends(get_db)):
     return _config(row)
 
 
+@router.post("/models/refresh")
+def refresh_models(db: Session = Depends(get_db)):
+    """選んでいるサービスのモデル一覧を取り直す。失敗したら、保存してある一覧のままにする。"""
+    row = _row(db)
+    provider = row.provider
+    key = json.loads(row.data).get(provider, {}).get("key")
+    if not key:
+        return _config(row)
+    try:
+        models = providers.list_models(provider, key)
+    except providers.AIError:
+        return _config(row)
+    db.refresh(row)  # 取得している間に設定が変わっていても、上書きしない
+    data = json.loads(row.data)
+    cur = data.get(provider, {})
+    if cur.get("key") == key:
+        # 使っているモデルは、一覧から消えても勝手に変えない
+        cur["models"] = models if cur["model"] in models else [cur["model"], *models]
+        row.data = json.dumps(data)
+        db.commit()
+    return _config(row)
+
+
 @router.put("/key")
 def put_key(body: KeyIn, db: Session = Depends(get_db)):
     """キーでモデル一覧が取れたら認証できたとみなして保存する。"""

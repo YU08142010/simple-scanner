@@ -213,3 +213,26 @@ def test_busy_service_is_retried(monkeypatch):
     with pytest.raises(providers.AIError, match="混み合っています"):
         providers._send("POST", "https://example.invalid", {}, {})
     assert codes == []
+
+
+def test_model_list_is_refreshed_without_changing_the_choice(client, monkeypatch):
+    listed = ["gemini-flash-latest", "gemini-old"]
+
+    def send(method, url, headers, body=None):
+        if not listed:
+            raise providers.AIError("503")
+        return {"models": [{"name": f"models/{n}", "supportedGenerationMethods": ["generateContent"]} for n in listed]}
+
+    monkeypatch.setattr(providers, "_send", send)
+    client.patch("/api/ai/config", json={"enabled": True})
+    client.put("/api/ai/key", json={"provider": "gemini", "key": "k"})
+    client.patch("/api/ai/config", json={"model": "gemini-old"})
+
+    listed[:] = ["gemini-flash-latest", "gemini-9", "gemini-nano-banana-3", "gemini-transcribe-1",
+                 "gemini-robotics-er-2", "gemini-2.5-computer-use-preview"]
+    c = client.post("/api/ai/models/refresh").json()
+    assert c["model"] == "gemini-old"
+    assert c["models"] == ["gemini-old", "gemini-flash-latest", "gemini-9"]
+
+    listed.clear()  # 取得に失敗しても、一覧は残る
+    assert client.post("/api/ai/models/refresh").json()["models"] == c["models"]

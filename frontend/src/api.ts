@@ -84,6 +84,7 @@ const json = (method: string, body: unknown): RequestInit => ({
 export const api = {
   aiConfig: () => req<AiConfig>("/api/ai/config"),
   aiPatch: (b: { enabled?: boolean; provider?: AiProvider; model?: string }) => req<AiConfig>("/api/ai/config", json("PATCH", b)),
+  aiRefreshModels: () => req<AiConfig>("/api/ai/models/refresh", { method: "POST" }),
   aiSetKey: (provider: AiProvider, key: string) => req<AiConfig>("/api/ai/key", json("PUT", { provider, key })),
   aiKey: (provider: AiProvider) => req<{ key: string }>(`/api/ai/key/${provider}`),
   aiDeleteKey: (provider: AiProvider) => req<AiConfig>(`/api/ai/key/${provider}`, { method: "DELETE" }),

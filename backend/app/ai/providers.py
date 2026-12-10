@@ -94,7 +94,7 @@ def list_models(provider: str, key: str) -> list[str]:
             reverse=True,
         )
     else:
-        skip = ("tts", "image", "embedding", "live", "audio")
+        skip = ("tts", "image", "embedding", "live", "audio", "nano-banana", "transcribe", "robotics", "computer-use")
         ids = [
             m["name"].removeprefix("models/")
             for m in _send("GET", f"{_GEMINI}/models?pageSize=1000", h).get("models", [])

@@ -115,7 +115,7 @@ export default function AiChat(props: { open: boolean; onClose: () => void; onCh
                     <li key={k} className={r?.status ?? ""}>
                       <span>{p.label}</span>
                       {r?.status === "done" && <Icon name="check" size={16} />}
-                      {r?.status === "failed" && <small>{r.error}</small>}
+                      {r?.status === "failed" && <small>{t("ai_error")(r.error)}</small>}
                       {r?.status === "skipped" && <small>{t("ai_skipped")}</small>}
                     </li>
                   );

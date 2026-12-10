@@ -87,7 +87,13 @@ WRITE = [
     _spec("create_folder", "Create a folder.", ("name",), name=_s("Folder name, without '/'"), parent_id=_FOLDER),
     _spec("rename_folder", "Rename a folder.", ("folder_id", "name"), folder_id=_FOLDER, name=_s("New name")),
     _spec("move_folder", "Move a folder into another folder.", ("folder_id", "parent_id"), folder_id=_FOLDER, parent_id=_FOLDER),
-    _spec("delete_folder", "Delete an empty folder.", ("folder_id",), folder_id=_FOLDER),
+    _spec(
+        "delete_folder",
+        "Delete a folder. Everything still inside is deleted with it: the app automatically queues each document "
+        "(to the trash) and subfolder before the folder. To keep something, move it out before calling this.",
+        ("folder_id",),
+        folder_id=_FOLDER,
+    ),
 ]
 
 SPECS = READ + WRITE
@@ -259,6 +265,56 @@ class ToolSession:
             return self._doc_name(value)
         return self._dir(value).name
 
+    def _contents(self) -> tuple[dict, dict]:
+        """予定をすべて実行した後の、書類とフォルダの置き場所。{番号か new:N: 入っているフォルダ}"""
+
+        def key(value) -> str:
+            return "root" if value in (None, "") else str(value)
+
+        rows = self.db.scalars(select(Document).where(Document.user_id == UID)).all()
+        home = {str(d.id): key(d.directory_id) for d in rows}  # ゴミ箱の中も含む
+        docs = {str(d.id): home[str(d.id)] for d in rows if d.deleted_at is None}
+        folders = {
+            str(f.id): key(f.parent_id)
+            for f in self.db.scalars(select(Directory).where(Directory.user_id == UID).order_by(Directory.name))
+        }
+        for item in self.plan:
+            tool, args, ref = item["tool"], item["args"], item.get("ref")
+            doc = str(args.get("document_id"))
+            if tool == "move_document":
+                docs[doc] = home[doc] = key(args["folder_id"])
+            elif tool == "trash_document":
+                docs.pop(doc, None)
+            elif tool == "restore_document":
+                docs[doc] = home.get(doc, "root")
+            elif tool in ("duplicate_document", "split_document"):
+                docs[ref] = home[ref] = home.get(doc, "root")
+            elif tool == "merge_documents":
+                ids = [str(i) for i in args["document_ids"]]
+                docs[ref] = home[ref] = home.get(ids[0], "root")
+                for i in ids:
+                    docs.pop(i, None)
+            elif tool == "create_folder":
+                folders[ref] = key(args.get("parent_id"))
+            elif tool == "move_folder":
+                folders[str(args["folder_id"])] = key(args["parent_id"])
+            elif tool == "delete_folder":
+                folders.pop(str(args["folder_id"]), None)
+        return docs, folders
+
+    def _planned(self, tool: str, field: str, value) -> bool:
+        return any(i["tool"] == tool and str(i["args"].get(field)) == str(value) for i in self.plan)
+
+    def _empty_folder(self, folder: str) -> None:
+        """中身のあるフォルダは削除できないので、中身の削除を先に予定に積む。"""
+        docs, folders = self._contents()
+        for sub, parent in folders.items():
+            if parent == folder:
+                self._queue("delete_folder", {"folder_id": sub})
+        for doc, parent in docs.items():
+            if parent == folder:
+                self._queue("trash_document", {"document_id": doc})
+
     def _queue(self, name: str, args: dict) -> str:
         w = self.words
         v: dict = {}
@@ -300,8 +356,20 @@ class ToolSession:
             elif name == "move_folder":
                 v["parent"] = self._folder_name(args["parent_id"])
 
-        item = {"tool": name, "args": args, "label": w[name].format(**v)}
         reply = "Queued. It will run only after the user approves."
+        if name == "trash_document":
+            doc = str(args["document_id"])
+            if self._planned(name, "document_id", doc) and doc not in self._contents()[0]:
+                return "Already queued."
+        elif name == "delete_folder":
+            folder = str(args["folder_id"])
+            if self._planned(name, "folder_id", folder):
+                return "Already queued."
+            before = len(self.plan)
+            self._empty_folder(folder)
+            if len(self.plan) > before:
+                reply += " Deleting what is inside it was queued first."
+        item = {"tool": name, "args": args, "label": w[name].format(**v)}
         if ref_name is not None:
             ref = f"new:{len(self.refs) + 1}"
             self.refs[ref] = ref_name

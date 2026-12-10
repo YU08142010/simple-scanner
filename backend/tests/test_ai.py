@@ -236,3 +236,48 @@ def test_model_list_is_refreshed_without_changing_the_choice(client, monkeypatch
 
     listed.clear()  # 取得に失敗しても、一覧は残る
     assert client.post("/api/ai/models/refresh").json()["models"] == c["models"]
+
+
+def test_deleting_a_folder_with_contents_lists_each_deletion_first(client, ai):
+    top = client.post("/api/directories", json={"name": "英語"}).json()["id"]
+    sub = client.post("/api/directories", json={"name": "小テスト", "parent_id": top}).json()["id"]
+    a = upload(client, title="提出物", directory_id=top).json()["id"]
+    b = upload(client, title="単語", directory_id=sub).json()["id"]
+    ai.replies = [claude_calls(("delete_folder", {"folder_id": str(top)})), claude_text("ok")]
+    plan = client.post("/api/ai/chat", json={"message": "英語を消去して"}).json()["plan"]
+    assert [p["label"] for p in plan] == [
+        "「単語」を削除(ゴミ箱へ)",
+        "フォルダ「小テスト」を削除",
+        "「提出物」を削除(ゴミ箱へ)",
+        "フォルダ「英語」を削除",
+    ]
+    results = client.post("/api/ai/execute", json={"plan": plan}).json()["results"]
+    assert [r["status"] for r in results] == ["done"] * 4
+    assert client.get("/api/directories").json() == []
+    for doc in (a, b):  # ゴミ箱に残り、戻せる
+        assert client.get(f"/api/documents/{doc}").json()["deleted_at"] is not None
+
+
+def test_folder_delete_follows_earlier_planned_changes(client, ai):
+    old = str(client.post("/api/directories", json={"name": "old"}).json()["id"])
+    keep = str(upload(client, title="keep", directory_id=int(old)).json()["id"])
+    drop = str(upload(client, title="drop", directory_id=int(old)).json()["id"])
+    outside = str(upload(client, title="in").json()["id"])
+    ai.replies = [
+        claude_calls(
+            ("move_document", {"document_id": keep, "folder_id": "root"}),  # 先に出したものは消さない
+            ("move_document", {"document_id": outside, "folder_id": old}),  # 先に入れたものは消す
+            ("duplicate_document", {"document_id": drop}),
+            ("delete_folder", {"folder_id": old}),
+            ("trash_document", {"document_id": drop}),  # 二重には積まない
+            ("delete_folder", {"folder_id": old}),
+        ),
+        claude_text("ok"),
+    ]
+    plan = client.post("/api/ai/chat", json={"message": "x"}).json()["plan"]
+    trashed = [p["args"]["document_id"] for p in plan if p["tool"] == "trash_document"]
+    assert sorted(trashed) == sorted([drop, outside, "new:1"])
+    assert [p["tool"] for p in plan].count("delete_folder") == 1
+    results = client.post("/api/ai/execute", json={"plan": plan}).json()["results"]
+    assert {r["status"] for r in results} == {"done"}
+    assert client.get(f"/api/documents/{keep}").json()["deleted_at"] is None

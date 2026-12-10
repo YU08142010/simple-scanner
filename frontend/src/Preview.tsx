@@ -66,7 +66,7 @@ export default function Preview(props: {
   };
 
   const remove = async () => {
-    if (!(await ask(doc?.title ?? t("del")))) return;
+    if (!(await ask(t("q_delete")(doc?.title ?? "")))) return;
     try {
       await api.deleteDoc(id);
       onDeleted();
@@ -117,7 +117,7 @@ export default function Preview(props: {
               ))}
           </select>
         </span>
-        <a className="btn" href={api.pdfUrl(id)} title={t("pdf")} aria-label={t("pdf")}><Icon name="pages" /></a>
+        <a className="btn" href={api.pdfUrl(id)} title={t("pdf")} aria-label={t("pdf")}><Icon name="download" /> PDF</a>
         <button className="danger" onClick={remove} title={t("del")} aria-label={t("del")}><Icon name="trash" /></button>
       </div>
 
@@ -133,7 +133,10 @@ export default function Preview(props: {
               <dt>{t("pages_label")}</dt><dd>{doc.pages.length}</dd>
               <dt>{t("created")}</dt><dd>{new Date(doc.created_at).toLocaleString()}</dd>
             </dl>
-            <pre>{doc.ocr_status === "pending" ? "…" : doc.ocr_text}</pre>
+            <details className="ocr">
+              <summary>{t("ocr_label")}</summary>
+              <pre>{doc.ocr_status === "pending" ? "…" : doc.ocr_text}</pre>
+            </details>
           </div>
         </div>
       )}

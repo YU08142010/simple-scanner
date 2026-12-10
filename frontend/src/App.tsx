@@ -520,7 +520,7 @@ export default function App() {
               )}
               <button
                 className="danger"
-                onClick={() => bulk(t("selected_n")(picked.size), (id) => api.deleteDoc(id, trashView), true)}
+                onClick={() => bulk(t(trashView ? "q_forever_n" : "q_delete_n")(picked.size), (id) => api.deleteDoc(id, trashView), true)}
                 title={trashView ? t("delete_forever") : t("del")}
                 aria-label={trashView ? t("delete_forever") : t("del")}
               >
@@ -531,7 +531,7 @@ export default function App() {
           {trashView && !picked && docs.length > 0 && (
             <button
               className="danger"
-              onClick={async () => (await ask(t("empty_trash"))) && run(async () => (await api.emptyTrash(), loadDocs()))}
+              onClick={async () => (await ask(t("q_empty"))) && run(async () => (await api.emptyTrash(), loadDocs()))}
               title={t("empty_trash")}
               aria-label={t("empty_trash")}
             >
@@ -603,7 +603,7 @@ export default function App() {
             a.click();
           }}
           onDelete={() => {
-            ask(menuDoc.doc.title).then((ok) => { if (ok) run(async () => (await api.deleteDoc(menuDoc.doc.id, trashView && !menuTree), loadDocs(), loadDirs())); });
+            ask(t(trashView && !menuTree ? "q_forever" : "q_delete")(menuDoc.doc.title)).then((ok) => { if (ok) run(async () => (await api.deleteDoc(menuDoc.doc.id, trashView && !menuTree), loadDocs(), loadDirs())); });
           }}
         />
       )}
@@ -780,7 +780,7 @@ function Detail(props: {
   };
 
   const remove = async () => {
-    if (!confirm && !(await ask(doc?.title ?? t("del")))) return;
+    if (!confirm && !(await ask(t("q_delete")(doc?.title ?? "")))) return;
     await api.deleteDoc(id, !!confirm); // 確認画面の「破棄」はゴミ箱に残さない
     onChanged();
     if (confirm) confirm.onDone();
@@ -811,7 +811,7 @@ function Detail(props: {
   return (
     <div className="modal" onClick={confirm ? undefined : onClose}>
       <div className="panel detail" onClick={(e) => e.stopPropagation()}>
-        <div className="panel-head">
+        <div className="panel-head detail-head">
           {confirm ? (
             <>
               <button className="primary" onClick={confirm.onDone} title={t("save")} aria-label={t("save")}><Icon name="check" /></button>
@@ -821,6 +821,7 @@ function Detail(props: {
           ) : (
             <>
               {ib("x", t("close"), onClose)}
+              <span className="detail-title">{doc.title}</span>
               {ib("camera", t("add_page"), onAddPage)}
               {doc.pages.length > 1 && !editPage && (split ? (
                 <>
@@ -830,7 +831,7 @@ function Detail(props: {
               ) : (
                 ib("split", t("split"), () => setSplit(new Set()))
               ))}
-              <a className="btn" href={api.pdfUrl(id)} title={t("pdf")} aria-label={t("pdf")}><Icon name="pages" /></a>
+              <a className="btn" href={api.pdfUrl(id)} title={t("pdf")} aria-label={t("pdf")}><Icon name="download" /> PDF</a>
               <button className="danger" onClick={remove} title={t("del")} aria-label={t("del")}><Icon name="trash" /></button>
             </>
           )}
@@ -849,28 +850,29 @@ function Detail(props: {
           />
         ) : (
           <>
-            {doc.pages.some((p) => p.has_processed) && (
-              <div className="panel-head">
-                <button className={showOrig ? "" : "chip active"} onClick={() => setShowOrig(false)} title={t("processed")} aria-label={t("processed")}>
-                  <Icon name="wand" />
-                </button>
-                <button className={showOrig ? "chip active" : ""} onClick={() => setShowOrig(true)} title={t("original")} aria-label={t("original")}>
-                  <Icon name="image" />
-                </button>
-              </div>
-            )}
             {doc.pages.map((p, i) => (
               <div key={p.id} id={`page-${p.id}`} className="page">
                 <div className="panel-head page-tools">
                   {many && <span className="pageno">{i + 1}/{doc.pages.length}</span>}
+                  {p.has_processed && (
+                    <span className="toggle-pair">
+                      <button className={showOrig ? "" : "on"} onClick={() => setShowOrig(false)} title={t("processed")} aria-label={t("processed")}>
+                        <Icon name="wand" />
+                      </button>
+                      <button className={showOrig ? "on" : ""} onClick={() => setShowOrig(true)} title={t("original")} aria-label={t("original")}>
+                        <Icon name="image" />
+                      </button>
+                    </span>
+                  )}
                   {many && ib("up", t("up"), () => move(i, -1), { disabled: i === 0 })}
                   {many && ib("down", t("down"), () => move(i, 1), { disabled: i === doc.pages.length - 1 })}
                   {ib("rotl", t("rotate_left"), () => pageOp(() => api.rotatePage(id, p.id, -90)), { disabled: p.scan_status === "pending" })}
                   {ib("rotr", t("rotate_right"), () => pageOp(() => api.rotatePage(id, p.id, 90)), { disabled: p.scan_status === "pending" })}
                   {ib("crop", t("crop"), () => setEditing(p.id), { disabled: p.scan_status === "pending" })}
                   <a className="btn" href={api.pageFileUrl(id, p.id, { download: true, original: showOrig })} title={t("download")} aria-label={t("download")}><Icon name="download" /></a>
-                  {many && ib("trash", t("del"), async () => (await ask(`${i + 1}/${doc.pages.length}`)) && pageOp(() => api.deletePage(id, p.id)), { danger: true })}
+                  {many && ib("trash", t("del"), async () => (await ask(t("q_page")(doc.title, i + 1))) && pageOp(() => api.deletePage(id, p.id)), { danger: true })}
                 </div>
+                <div className="page-view">
                 {split ? (
                   <button
                     className={split.has(p.id) ? "split-pick on" : "split-pick"}
@@ -884,6 +886,7 @@ function Detail(props: {
                     <img className="full" src={api.pageFileUrl(id, p.id, { original: showOrig, rev: p.rev })} alt="" />
                   </a>
                 )}
+                </div>
               </div>
             ))}
           </>
@@ -971,13 +974,13 @@ function Detail(props: {
             ))}
           </select>
         </label>
-        <label>
-          OCR
-          {doc.ocr_status === "failed" && (
-            <button onClick={() => api.retryOcr(id).then(() => api.doc(id)).then(apply)}>{t("retry")}</button>
-          )}
-          <textarea readOnly value={doc.ocr_status === "pending" ? "…" : doc.ocr_text} rows={8} />
-        </label>
+        {doc.ocr_status === "failed" && (
+          <button onClick={() => api.retryOcr(id).then(() => api.doc(id)).then(apply)}>OCR {t("retry")}</button>
+        )}
+        <details className="ocr">
+          <summary>{t("ocr_label")}</summary>
+          <textarea readOnly value={doc.ocr_status === "pending" ? "…" : doc.ocr_text} rows={10} />
+        </details>
         </div>
         </div>
       </div>

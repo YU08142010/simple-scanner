@@ -80,12 +80,8 @@ export const api = {
   deleteDir: (id: number) => req<void>(`/api/directories/${id}`, { method: "DELETE" }),
 
   allDocs: () => req<Doc[]>("/api/documents"),
-  docs: (p: { directory_id?: number | null; q?: string; tag?: string; trash?: boolean; due?: boolean }) => {
+  docs: (p: { directory_id?: number | null; q?: string; tag?: string; trash?: boolean }) => {
     const s = new URLSearchParams();
-    if (p.due) {
-      s.set("due", "true");
-      return req<Doc[]>(`/api/documents?${s}`);
-    }
     if (p.trash) {
       s.set("trash", "true");
       return req<Doc[]>(`/api/documents?${s}`);

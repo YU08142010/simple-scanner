@@ -32,6 +32,7 @@ const P: Record<string, string> = {
   info: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v6M12 7.5h.01",
   merge: "M4 4h8v8H4zM12 12h8v8h-8z",
   split: "M12 3v18M4 6h5v12H4zM15 6h5v12h-5z",
+  bell: "M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 21h4",
   clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2",
 };
 

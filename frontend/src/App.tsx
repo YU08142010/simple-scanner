@@ -3,6 +3,7 @@ import { api, Dir, Doc, Page, StorageInfo, UpdateProgress, VersionInfo } from ".
 import Camera from "./Camera";
 import Icon from "./Icon";
 import { ask, askChoice, askText, ConfirmHost } from "./Confirm";
+import Notices, { buildNotices, dueClass } from "./Notices";
 import Preview from "./Preview";
 import DocMenu, { MenuTarget } from "./DocMenu";
 import FolderMenu, { FolderTarget } from "./FolderMenu";
@@ -15,12 +16,6 @@ type Pt = [number, number];
 const FULL: Pt[] = [[0, 0], [1, 0], [1, 1], [0, 1]];
 
 type Flat = { dir: Dir; depth: number };
-
-/** 期限の近さ: 過ぎている=over、7日以内=soon */
-function dueClass(due: string): string {
-  const days = Math.ceil((new Date(due + "T00:00:00").getTime() - new Date().setHours(0, 0, 0, 0)) / 86400000);
-  return days < 0 ? "over" : days <= 7 ? "soon" : "";
-}
 
 function flatten(dirs: Dir[]): Flat[] {
   const by = new Map<number | null, Dir[]>();
@@ -71,7 +66,7 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [camera, setCamera] = useState<{ armed: boolean; mode: "single" | "multi"; docId?: number } | null>(null);
   const [trashView, setTrashView] = useState(false);
-  const [dueView, setDueView] = useState(false); // 期限のある書類の一覧
+  const [showNotices, setShowNotices] = useState(false);
   const [view, setView] = useState<{ id: number; page?: number } | null>(null); // プレビュー
   const [storageWarn, setStorageWarn] = useState(false);
   const [updateLatest, setUpdateLatest] = useState<string | null>(null); // 更新できる新しい版があるとき、その版
@@ -148,8 +143,8 @@ export default function App() {
     [run],
   );
   const loadDocs = useCallback(
-    () => run(async () => setDocs(await api.docs({ directory_id: cur, q, tag, trash: trashView, due: dueView }))),
-    [run, cur, q, tag, trashView, dueView],
+    () => run(async () => setDocs(await api.docs({ directory_id: cur, q, tag, trash: trashView }))),
+    [run, cur, q, tag, trashView],
   );
 
   useEffect(() => void loadDirs(), [loadDirs]);
@@ -288,7 +283,6 @@ export default function App() {
 
   const select = (id: number | null) => {
     setTrashView(false);
-    setDueView(false);
     setCur(id);
     setQ("");
     setTag("");
@@ -323,6 +317,8 @@ export default function App() {
 
   const blocked = curDir ? descendants(dirs, curDir.id) : new Set<number>();
   const searching = q !== "" || tag !== "";
+  const notices = buildNotices(treeDocs);
+  const urgent = notices.some((n) => n.level === "over") ? "over" : notices.some((n) => n.level === "soon") ? "soon" : null;
 
   return (
     <div className="app">
@@ -336,7 +332,7 @@ export default function App() {
           <Icon name="back" size={18} />
         </button>
         <button
-          className={cur === null && !searching && !trashView && !dueView ? "node active" : "node"}
+          className={cur === null && !searching && !trashView ? "node active" : "node"}
           onClick={() => press.clicked() && select(null)}
           title={t("root")}
           aria-label={t("root")}
@@ -344,21 +340,12 @@ export default function App() {
         >
           <Icon name="home" size={18} />
         </button>
-        <button
-          className={dueView ? "node active" : "node"}
-          onClick={() => (setDueView(true), setTrashView(false), setQ(""), setTag(""))}
-          title={t("due")}
-          aria-label={t("due")}
-        >
-          <Icon name="clock" size={18} />
-          <span>{t("due")}</span>
-        </button>
         {visible.map(({ dir, depth }) => {
           const isOpen = expanded.has(dir.id);
           return (
             <Fragment key={dir.id}>
               <button
-                className={cur === dir.id && !searching && !trashView && !dueView ? "node active" : "node"}
+                className={cur === dir.id && !searching && !trashView ? "node active" : "node"}
                 style={{ paddingLeft: 12 + depth * 16 }}
                 onClick={() => press.clicked() && clickDir(dir.id)}
                 {...press.bind((x, y) => setMenuDir({ dir, x, y }), true)}
@@ -420,7 +407,7 @@ export default function App() {
         })}
         <button
           className={trashView ? "node trash active" : "node trash"}
-          onClick={() => (setTrashView(true), setDueView(false), setQ(""), setTag(""))}
+          onClick={() => (setTrashView(true), setQ(""), setTag(""))}
           title={t("trash")}
           aria-label={t("trash")}
         >
@@ -453,6 +440,10 @@ export default function App() {
               <Icon name="cloudoff" /> {queued}
             </button>
           )}
+          <button className="withdot" onClick={() => setShowNotices(!showNotices)} title={t("notices")} aria-label={t("notices")}>
+            <Icon name="bell" />
+            {urgent && <span className={urgent === "over" ? "dot" : "dot warn"} />}
+          </button>
           <button
             className="withdot"
             onClick={() => setShowSettings(true)}
@@ -650,6 +641,17 @@ export default function App() {
           onChanged={loadDocs}
           onTag={() => {}}
           onAddPage={() => (setShootDir(docs.find((d) => d.id === confirm)?.directory_id ?? cur), setCamera({ armed: true, mode: "multi", docId: confirm }), setConfirm(null))}
+        />
+      )}
+
+      {showNotices && (
+        <Notices
+          notices={notices}
+          onOpen={(n) => {
+            setShowNotices(false);
+            setView({ id: n.docId });
+          }}
+          onClose={() => setShowNotices(false)}
         />
       )}
 

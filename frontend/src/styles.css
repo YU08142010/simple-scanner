@@ -280,3 +280,20 @@ input.switch:checked::after { transform: translateX(18px); }
   .pv-sheet pre { height: auto; }
 }
 a.btn { display: inline-flex; align-items: center; gap: 6px; }
+
+/* 通知: ヘッダーのベルから開く一覧 */
+.notice-backdrop { position: fixed; inset: 0; z-index: 8; }
+.notices { position: fixed; top: 60px; right: 12px; z-index: 9; width: min(360px, calc(100vw - 24px)); max-height: calc(100vh - 80px); overflow-y: auto; background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16); padding: 6px; }
+button.notice { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px; align-items: center; justify-content: stretch; width: 100%; text-align: left; border: 0; background: none; padding: 8px 10px; }
+button.notice:hover { background: #f3f4f6; }
+.notice svg { grid-row: span 2; color: #6b7280; }
+.notice.soon svg, .notice.soon small { color: #d97706; }
+.notice.over svg, .notice.over small { color: #dc2626; }
+.notice-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notice small { color: #6b7280; }
+.notice-empty { margin: 0; padding: 12px; text-align: center; color: #6b7280; font-size: 14px; }
+/* スマホ: ボタンが増えても検索欄がつぶれないように詰める */
+@media (max-width: 720px) {
+  header { gap: 4px; padding-left: 8px; padding-right: 8px; }
+  header button { flex: none; min-width: 36px; padding-left: 7px; padding-right: 7px; }
+}

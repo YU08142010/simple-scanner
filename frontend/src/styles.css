@@ -222,6 +222,9 @@ input.switch:checked::after { transform: translateX(18px); }
 .pv-sheet { max-width: 640px; margin: 0 auto; }
 .panel.settings { width: 100%; }
 
+.wide-only { display: none; }
+@media (min-width: 900px) { .settings section h3.wide-only { display: block; } }
+
 /* PC幅: 情報は全画面で左に項目・右にOCR、設定は左寄せで複数列 */
 @media (min-width: 900px) {
   .pv-top { z-index: 5; }
@@ -235,8 +238,13 @@ input.switch:checked::after { transform: translateX(18px); }
   .pv-sheet dl { grid-column: 1; align-content: start; margin: 0; font-size: 15px; }
   .pv-sheet pre { grid-column: 2; height: 100%; overflow-y: auto; font-size: 14px; }
 
-  /* 設定: 左に寄せて、縦に並べる(一般的な設定画面と同じ) */
+  /* 設定: 縦に並べつつ横幅を使う。左に項目名、右に中身が画面の幅まで広がる */
   .panel.settings { display: block; padding: 24px 40px; }
-  .panel.settings > * { max-width: 640px; width: 100%; margin: 0 0 24px; }
+  .panel.settings > * { max-width: none; width: 100%; margin: 0; }
+  .panel.settings > section { display: grid; grid-template-columns: minmax(180px, 22%) minmax(0, 1fr); column-gap: 32px; align-items: start; padding: 24px 0; border-top: 1px solid #e0e2e7; }
+  .panel.settings > .settings-head { margin-bottom: 20px; }
+  .panel.settings > section > h3 { grid-column: 1; margin: 12px 0 0; font-size: 15px; font-weight: 600; color: #111827; }
+  .panel.settings > section > .group, .panel.settings > section > .error { grid-column: 2; }
+  .panel.settings .srow > .seg:only-child { max-width: 640px; }
   .pv-sheet h3 { display: none; }
 }

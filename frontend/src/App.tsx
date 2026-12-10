@@ -1244,6 +1244,7 @@ function SettingsPanel(props: { value: Settings; onChange: (v: Settings) => void
         )}
 
         <section>
+          <h3 className="wide-only">{t("version")}</h3>
           <div className="group">
             <div className="srow">
               <span className="ver">{ver ? `v${ver.current}` : t("no_connection")}</span>
@@ -1265,6 +1266,7 @@ function SettingsPanel(props: { value: Settings; onChange: (v: Settings) => void
         </section>
 
         <section>
+          <h3 className="wide-only">{t("about")}</h3>
           <div className="group">
             <a className="srow link" href={REPO_URL} target="_blank" rel="noopener noreferrer">
               <span>GitHub</span>

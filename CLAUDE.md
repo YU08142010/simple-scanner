@@ -89,6 +89,7 @@
 - ローカルのMacでは、確認なしにDocker(OrbStack)を起動・使用しない。動作確認はPython・Nodeを直接使う
 - 書類画像、DBファイル、`.env` はコミットしない(`.gitignore` で除外済み)
 - README は英語版(`README.md`)が標準で、日本語版(`README.ja.md`)と内容を常に一致させる
+- 変更された内容に応じて`README.md`(`README.ja.md`)や`CLAUDE.md`の内容を変更するのはよいが、必ずユーザーに確認をする
 
 ## よく使うコマンド
 

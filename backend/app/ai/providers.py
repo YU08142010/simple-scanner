@@ -6,6 +6,7 @@
 import base64
 import json
 import re
+import time
 from dataclasses import dataclass, field
 
 import httpx
@@ -44,11 +45,22 @@ class Reply:
     calls: list[Call] = field(default_factory=list)
 
 
+# 相手側が混み合っているときのエラー。少し待ってやり直せば通ることが多い
+_BUSY = (500, 502, 503, 529)
+_RETRY_WAITS = (2, 5, 10)  # 秒
+
+
 def _send(method: str, url: str, headers: dict, body: dict | None = None) -> dict:
-    try:
-        r = httpx.request(method, url, headers=headers, json=body, timeout=180)
-    except httpx.HTTPError as e:
-        raise AIError(f"AI に接続できません: {type(e).__name__}") from None
+    for wait in (*_RETRY_WAITS, None):
+        try:
+            r = httpx.request(method, url, headers=headers, json=body, timeout=180)
+        except httpx.HTTPError as e:
+            raise AIError(f"AI に接続できません: {type(e).__name__}") from None
+        if r.status_code not in _BUSY or wait is None:
+            break
+        time.sleep(wait)
+    if r.status_code in _BUSY:
+        raise AIError(f"AI のサービスが混み合っています({r.status_code})。少し待つか、設定で別のモデルを選んでください")
     if r.status_code >= 400:
         try:
             msg = r.json()["error"]["message"]

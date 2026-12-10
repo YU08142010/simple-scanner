@@ -198,3 +198,18 @@ def test_every_change_tool_runs(client, ai):
     assert len(plan) == 14 and plan[0]["label"] == 'Create the folder "f" in "/"'
     results = client.post("/api/ai/execute", json={"plan": plan}).json()["results"]
     assert [(r["status"], r["error"]) for r in results] == [("done", "")] * 14
+
+
+def test_busy_service_is_retried(monkeypatch):
+    import httpx
+
+    waits, codes = [], [503, 529, 200]
+    monkeypatch.setattr(providers.time, "sleep", waits.append)
+    monkeypatch.setattr(providers.httpx, "request", lambda *a, **k: httpx.Response(codes.pop(0), json={"ok": 1}))
+    assert providers._send("POST", "https://example.invalid", {}, {}) == {"ok": 1}
+    assert waits == [2, 5]
+
+    codes.extend([503] * 4)
+    with pytest.raises(providers.AIError, match="混み合っています"):
+        providers._send("POST", "https://example.invalid", {}, {})
+    assert codes == []

@@ -20,9 +20,10 @@ from ..schemas import DirectoryIn, DirectoryPatch, DocumentPatch, MergeIn, Split
 UID = config.DEFAULT_USER_ID
 MAX_LIST = 100
 MAX_TEXT = 8000
-PAGE_CHOICES = (1, 3, 5, 10)  # 書類を読むときに一緒に渡すページ画像の数(設定で選ぶ)
+PAGE_CHOICES = (1, 3, 5, 10, 0)  # 書類を読むときに一緒に渡すページ画像の数(設定で選ぶ。0 はすべて)
 DEFAULT_PAGES = 3
 MIN_IMAGE_LIMIT = 10  # 1回の依頼で渡すページ画像の上限は、これか、設定の2倍の大きいほう(会話が大きくなりすぎないように)
+ALL_IMAGE_LIMIT = 100  # 「すべて」のときの上限。これ以上は AI の側が受け付けない
 
 
 def _spec(name: str, description: str, required: tuple = (), /, **props) -> dict:
@@ -174,8 +175,8 @@ class ToolSession:
 
     def __init__(self, db: Session, lang: str = "ja", pages: int = DEFAULT_PAGES):
         self.db = db
-        self.pages = pages
-        self.max_images = max(MIN_IMAGE_LIMIT, pages * 2)
+        self.pages = pages or None  # None はすべて
+        self.max_images = max(MIN_IMAGE_LIMIT, pages * 2) if pages else ALL_IMAGE_LIMIT
         self.words = _LABELS.get(lang, _LABELS["en"])
         self.plan: list[dict] = []
         self.refs: dict[str, str] = {}  # new:N -> これから作るものの名前

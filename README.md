@@ -19,7 +19,7 @@ Turn on AI features in Settings, pick Claude, ChatGPT, or Gemini, and enter your
 - Ask in plain words, for example "move the receipts into an Expenses folder". The conversation keeps its context, so "now delete that one" works
 - Searching and reading run automatically. Changes (rename, move, tags, dates, merge, split, trash, folder operations) are listed in order and run only after you approve them
 - The AI cannot permanently delete anything
-- When the AI reads a document, it looks at the page images as well as the text, so it can read tables. Choose how many pages it reads at once (1, 3, 5, or 10) in Settings
+- When the AI reads a document, it looks at the page images as well as the text, so it can read tables. Choose how many pages it reads at once (1, 3, 5, 10, or all) in Settings
 - Document text and page images are sent to the service you chose, and its API charges apply
 - The key is stored in the server's database. The app has no login, so anyone who can open the site can reveal it
 

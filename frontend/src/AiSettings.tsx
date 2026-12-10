@@ -109,9 +109,9 @@ export default function AiSettings(props: { onChange: (c: AiConfig) => void }) {
                 <div className="srow">
                   <span>{t("ai_pages")}</span>
                   <div className="seg">
-                    {[1, 3, 5, 10].map((n) => (
+                    {[1, 3, 5, 10, 0].map((n) => (
                       <button key={n} className={n === config.pages ? "on" : ""} onClick={() => run(async () => apply(await api.aiPatch({ pages: n })))} disabled={busy}>
-                        {n}
+                        {n || t("ai_all_pages")}
                       </button>
                     ))}
                   </div>

@@ -309,3 +309,13 @@ def test_number_of_pages_to_read_is_configurable(client, ai):
     ai.replies = [claude_calls(("get_document", {"document_id": str(doc)})), claude_text("ok")]
     client.post("/api/ai/chat", json={"message": "読んで"})
     assert json.dumps(ai.requests[1]["messages"]).count('"image/jpeg"') == 5
+
+
+def test_all_pages_can_be_read(client, ai):
+    assert client.patch("/api/ai/config", json={"pages": 0}).json()["pages"] == 0  # 0 は「すべて」
+    ids = [upload(client, title=str(i)).json()["id"] for i in range(12)]
+    doc = client.post("/api/documents/merge", json={"ids": ids}).json()["id"]
+    ai.replies = [claude_calls(("get_document", {"document_id": str(doc)})), claude_text("ok")]
+    client.post("/api/ai/chat", json={"message": "読んで"})
+    sent = json.dumps(ai.requests[1]["messages"])
+    assert sent.count('"image/jpeg"') == 12 and "pages 1-12 of 12" in sent

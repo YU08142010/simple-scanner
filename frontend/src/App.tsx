@@ -1137,7 +1137,7 @@ function SettingsPanel(props: { value: Settings; onChange: (v: Settings) => void
           location.reload();
         }
       } catch {
-        setVer(null);
+        // 再起動中は接続できないのが普通なので、直前の表示のまま待つ
       }
       const j = JSON.parse(localStorage.getItem("simple-scanner.updating") ?? "null");
       if (!j || Date.now() - j.at > 15 * 60 * 1000) {
@@ -1281,7 +1281,7 @@ function SettingsPanel(props: { value: Settings; onChange: (v: Settings) => void
           <h3 className="wide-only">{t("version")}</h3>
           <div className="group">
             <div className="srow">
-              <span className="ver">{ver ? `v${ver.current}` : t("no_connection")}</span>
+              <span className="ver">{ver ? `v${ver.current}` : updating ? "" : t("no_connection")}</span>
               <span className="actions">
                 {updating && <span className="updating"><Icon name="refresh" size={16} /> {t("updating")}</span>}
                 {!updating && ver?.update_available && ver.can_update && (

@@ -13,13 +13,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import config, events
-from ..models import Directory, Document
+from ..models import Directory, Document, Page
 from ..routes import directories, documents
 from ..schemas import DirectoryIn, DirectoryPatch, DocumentPatch, MergeIn, SplitIn
 
 UID = config.DEFAULT_USER_ID
 MAX_LIST = 100
 MAX_TEXT = 8000
+PAGES_WITH_TEXT = 3  # 書類を読むときに一緒に渡すページ画像の数
+MAX_IMAGES = 10  # 1回の依頼で渡すページ画像の上限(会話が大きくなりすぎないように)
 
 
 def _spec(name: str, description: str, required: tuple = (), /, **props) -> dict:
@@ -52,10 +54,16 @@ READ = [
         has_due={"type": "boolean", "description": "Only documents with a due date, earliest first"},
         in_trash={"type": "boolean", "description": "Search the trash instead"},
     ),
-    _spec("get_document", "Get one document's details and OCR text.", ("document_id",), document_id=_DOC),
+    _spec(
+        "get_document",
+        "Get one document's details, OCR text and the images of its first pages. The OCR text loses the layout "
+        "of tables and can contain mistakes, so read the answer from the images.",
+        ("document_id",),
+        document_id=_DOC,
+    ),
     _spec(
         "view_page",
-        "Look at the image of a page. Use only when the OCR text is not enough.",
+        "Look at the image of one page that get_document did not include.",
         ("document_id",),
         document_id=_DOC,
         page_number={"type": "integer", "description": "Starts at 1"},
@@ -168,15 +176,16 @@ class ToolSession:
         self.words = _LABELS.get(lang, _LABELS["en"])
         self.plan: list[dict] = []
         self.refs: dict[str, str] = {}  # new:N -> これから作るものの名前
+        self.images = 0  # 渡したページ画像の数
 
-    def call(self, name: str, args: dict) -> tuple[str, bytes | None]:
+    def call(self, name: str, args: dict) -> tuple[str, list[bytes]]:
         missing = [k for k in _REQUIRED.get(name, []) if k not in args]
         if missing:
             raise ToolError(f"missing arguments: {', '.join(missing)}")
         if name in _READ_NAMES:
             return getattr(self, f"_{name}")(args)
         if name in _WRITE_NAMES:
-            return self._queue(name, args), None
+            return self._queue(name, args), []
         raise ToolError(f"unknown tool: {name}")
 
     # ---- 調べる ----
@@ -207,7 +216,7 @@ class ToolSession:
     def _list_folders(self, _args):
         rows = self.db.scalars(select(Directory).where(Directory.user_id == UID).order_by(Directory.name)).all()
         out = [{"id": str(f.id), "name": f.name, "parent_id": "root" if f.parent_id is None else str(f.parent_id)} for f in rows]
-        return json.dumps(out, ensure_ascii=False), None
+        return json.dumps(out, ensure_ascii=False), []
 
     def _search_documents(self, args):
         folder = args.get("folder_id")
@@ -226,19 +235,33 @@ class ToolSession:
             if o.snippet:
                 item["match"] = o.snippet
             items.append(item)
-        return json.dumps({"total": len(found), "documents": items}, ensure_ascii=False), None
+        return json.dumps({"total": len(found), "documents": items}, ensure_ascii=False), []
 
     def _get_document(self, args):
         d = self._doc(args["document_id"])
         info = self._brief(d) | {"in_trash": d.deleted_at is not None, "ocr_text": d.ocr_text[:MAX_TEXT]}
-        return json.dumps(info, ensure_ascii=False), None
+        images = []
+        for p in d.pages[:PAGES_WITH_TEXT]:
+            if self.images >= MAX_IMAGES:
+                break
+            try:
+                images.append(self._image(p))
+            except ToolError:
+                break  # 画像が読めなくても、文字は返す
+        if images:
+            info["images"] = f"pages 1-{len(images)} of {len(d.pages)} are attached"
+        return json.dumps(info, ensure_ascii=False), images
 
     def _view_page(self, args):
         d = self._doc(args["document_id"])
         n = _int(args.get("page_number") or 1)
         if not 1 <= n <= len(d.pages):
             raise ToolError(f"this document has {len(d.pages)} pages")
-        p = d.pages[n - 1]
+        if self.images >= MAX_IMAGES:
+            raise ToolError("no more images in this request")
+        return f"Page {n} of document {d.id}", [self._image(d.pages[n - 1])]
+
+    def _image(self, p: Page) -> bytes:
         try:
             with Image.open(config.STORAGE_DIR / (p.processed_path or p.file_path)) as im:
                 im = im.convert("RGB")
@@ -247,7 +270,8 @@ class ToolSession:
                 im.save(buf, "JPEG", quality=85)
         except OSError:
             raise ToolError("could not read the image") from None
-        return f"Page {n} of document {d.id}", buf.getvalue()
+        self.images += 1
+        return buf.getvalue()
 
     # ---- 変える(予定に積む) ----
 

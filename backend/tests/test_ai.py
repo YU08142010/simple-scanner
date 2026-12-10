@@ -281,3 +281,20 @@ def test_folder_delete_follows_earlier_planned_changes(client, ai):
     results = client.post("/api/ai/execute", json={"plan": plan}).json()["results"]
     assert {r["status"] for r in results} == {"done"}
     assert client.get(f"/api/documents/{keep}").json()["deleted_at"] is None
+
+
+def test_reading_a_document_sends_its_first_pages(client, ai):
+    ids = [upload(client, title=str(i)).json()["id"] for i in range(4)]
+    doc = client.post("/api/documents/merge", json={"ids": ids}).json()["id"]
+    ai.replies = [claude_calls(("get_document", {"document_id": str(doc)})), claude_text("ok")]
+    client.post("/api/ai/chat", json={"message": "読んで"})
+    content = ai.requests[1]["messages"][-1]["content"][0]["content"]
+    assert [c["type"] for c in content] == ["text", "image", "image", "image"]
+    assert "pages 1-3 of 4" in content[0]["text"]
+
+
+def test_images_per_request_are_limited(client, ai):
+    doc = str(upload(client).json()["id"])
+    ai.replies = [claude_calls(*[("get_document", {"document_id": doc})] * 12), claude_text("ok")]
+    client.post("/api/ai/chat", json={"message": "読んで"})
+    assert json.dumps(ai.requests[1]["messages"]).count('"image/jpeg"') == 10

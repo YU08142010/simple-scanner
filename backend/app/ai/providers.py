@@ -35,7 +35,7 @@ class Result:
     id: str
     name: str
     text: str
-    image: bytes | None = None  # JPEG
+    images: list[bytes] = field(default_factory=list)  # JPEG
 
 
 @dataclass
@@ -214,15 +214,17 @@ def tool_results(provider: str, results: list[Result]) -> list[dict]:
         blocks = []
         for r in results:
             content = [{"type": "text", "text": r.text}]
-            if r.image:
-                content.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": b64(r.image)}})
+            content += [
+                {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": b64(i)}}
+                for i in r.images
+            ]
             blocks.append({"type": "tool_result", "tool_use_id": r.id, "content": content})
         return [{"role": "user", "content": blocks}]
     if provider == "openai":
         out = [{"role": "tool", "tool_call_id": r.id, "content": r.text} for r in results]
         images = [
-            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64(r.image)}"}}
-            for r in results if r.image
+            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64(i)}"}}
+            for r in results for i in r.images
         ]
         if images:  # ツールの結果には画像を入れられないので、続けて渡す
             out.append({"role": "user", "content": [{"type": "text", "text": "(tool images)"}, *images]})
@@ -233,5 +235,5 @@ def tool_results(provider: str, results: list[Result]) -> list[dict]:
         if not r.id.startswith("call-"):
             res["id"] = r.id
         parts.append({"functionResponse": res})
-    parts += [{"inlineData": {"mimeType": "image/jpeg", "data": b64(r.image)}} for r in results if r.image]
+    parts += [{"inlineData": {"mimeType": "image/jpeg", "data": b64(i)}} for r in results for i in r.images]
     return [{"role": "user", "parts": parts}]

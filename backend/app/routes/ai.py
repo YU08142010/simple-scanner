@@ -18,6 +18,7 @@ MAX_STEPS = 15  # 1回の依頼で AI を呼ぶ回数の上限(料金がかさ�
 SYSTEM = """You are the assistant inside simple-scanner, an app that stores scanned paper documents in nested folders with OCR text.
 Help the user find, read and organize their documents using the tools.
 - Look things up with the tools before acting. Never guess ids.
+- To answer about what is written in a document, open it with get_document and read the page images. The OCR text is mainly for finding documents.
 - Tools that change something do not run immediately: they are queued, and the app shows the user the list to approve after you finish. So call every change you intend to make, then end your turn with a short summary. Do not ask for permission in text, and do not say the changes are done.
 - Refer to earlier turns of this conversation when the user says things like "it" or "that one".
 - Documents cannot be permanently deleted; trash_document moves them to the trash.
@@ -188,12 +189,12 @@ def chat(body: ChatIn, db: Session = Depends(get_db)):
             results = []
             for c in reply.calls:
                 try:
-                    text, image = session.call(c.name, c.args)
+                    text, images = session.call(c.name, c.args)
                 except tools.ToolError as e:
-                    text, image = f"Error: {e}", None
+                    text, images = f"Error: {e}", []
                 except (TypeError, ValueError, AttributeError) as e:
-                    text, image = f"Error: bad arguments ({e})", None
-                results.append(providers.Result(c.id, c.name, text, image))
+                    text, images = f"Error: bad arguments ({e})", []
+                results.append(providers.Result(c.id, c.name, text, images))
             history += providers.tool_results(row.provider, results)
     except providers.AIError as e:
         raise HTTPException(502, str(e)) from None

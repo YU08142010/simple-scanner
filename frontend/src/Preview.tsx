@@ -4,6 +4,22 @@ import { ask } from "./Confirm";
 import Icon from "./Icon";
 import { t } from "./i18n";
 
+/** 画像をクリップボードに入れる。クリップボードが受け付けるのは PNG なので変換する */
+async function copyImage(url: string) {
+  const png = async () => {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(res.statusText);
+    const bmp = await createImageBitmap(await res.blob());
+    const canvas = document.createElement("canvas");
+    canvas.width = bmp.width;
+    canvas.height = bmp.height;
+    canvas.getContext("2d")!.drawImage(bmp, 0, 0);
+    return new Promise<Blob>((ok, ng) => canvas.toBlob((b) => (b ? ok(b) : ng(new Error("toBlob"))), "image/png"));
+  };
+  // Safari は、押した直後に write を呼ぶ必要があるので、中身は Promise のまま渡す
+  await navigator.clipboard.write([new ClipboardItem({ "image/png": png() })]);
+}
+
 /** 書類の表示だけの画面。編集・情報・削除などは上下のボタンから行う。 */
 export default function Preview(props: {
   id: number;
@@ -22,6 +38,7 @@ export default function Preview(props: {
   const [bars, setBars] = useState(true);
   const [info, setInfo] = useState(false);
   const [now, setNow] = useState(1);
+  const [copied, setCopied] = useState(false);
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -62,6 +79,25 @@ export default function Preview(props: {
       onMoved();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
+  // 今見ているページの画像をコピーする
+  const copy = async () => {
+    const p = doc?.pages[now - 1] ?? doc?.pages[0];
+    if (!p) return;
+    try {
+      setError("");
+      await copyImage(api.pageFileUrl(id, p.id, { rev: p.rev }));
+      setCopied(true);
+    } catch {
+      setError(t("copy_failed"));
     }
   };
 
@@ -118,6 +154,7 @@ export default function Preview(props: {
           </select>
         </span>
         <a className="btn" href={api.pdfUrl(id)} title={t("pdf")} aria-label={t("pdf")}><Icon name="download" /></a>
+        <button onClick={copy} title={t("copy_image")} aria-label={t("copy_image")}><Icon name={copied ? "check" : "copy"} /></button>
         <button className="danger" onClick={remove} title={t("del")} aria-label={t("del")}><Icon name="trash" /></button>
       </div>
 

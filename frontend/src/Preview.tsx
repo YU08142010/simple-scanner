@@ -117,7 +117,7 @@ export default function Preview(props: {
               ))}
           </select>
         </span>
-        <a className="btn" href={api.pdfUrl(id)} title={t("pdf")} aria-label={t("pdf")}><Icon name="download" /> PDF</a>
+        <a className="btn" href={api.pdfUrl(id)} title={t("pdf")} aria-label={t("pdf")}><Icon name="download" /></a>
         <button className="danger" onClick={remove} title={t("del")} aria-label={t("del")}><Icon name="trash" /></button>
       </div>
 

@@ -149,3 +149,33 @@ test("device detects a darker sheet, faint boundaries and equal-luminance colors
     assert.ok(det.corners && Math.abs(det.corners[0][0] - .15) < .02 && Math.abs(det.corners[2][0] - .85) < .02);
   }
 });
+
+test("back-and-forth jitter settles without stalling at 95 percent", () => {
+  for (const amplitude of [.016, .02]) {
+    for (const wholePage of [false, true]) {
+      const tracker = new PaperTracker();
+      let firstReady = Infinity;
+      for (let i = 0; i < 16; i++) {
+        const det = frame();
+        for (const point of det.corners.slice(0, wholePage ? 4 : 1)) point[0] += i % 2 ? amplitude : -amplitude;
+        const result = tracker.update(det, 120 * i);
+        if (i >= 3) assert.ok(Math.abs(result.shown[0][0] - .1) < .001);
+        if (result.progress === 1) firstReady = Math.min(firstReady, 120 * i);
+      }
+      assert.ok(firstReady >= 700 && firstReady <= 1200);
+    }
+  }
+});
+
+test("one stray corner is held without firing, sustained motion is not hidden", () => {
+  const tracker = new PaperTracker();
+  for (let i = 0; i < 6; i++) tracker.update(frame(), i * 120);
+  const spike = frame();
+  spike.corners[0][0] += .12;
+  const held = tracker.update(spike, 720);
+  assert.deepEqual(held.shown, frame().corners);
+  assert.ok(held.progress < 1 && held.moving);
+  assert.equal(tracker.update(spike, 840).reset, true);
+  const pan = new PaperTracker();
+  for (let i = 0; i < 15; i++) assert.ok(pan.update(frame(i * .006), i * 120).progress < 1);
+});

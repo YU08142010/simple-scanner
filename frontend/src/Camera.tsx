@@ -166,9 +166,16 @@ export default function Camera(props: {
   const handle = (det: Detection, frame: HTMLCanvasElement, full: HTMLCanvasElement) => {
     const s = st.current;
     const now = performance.now();
-    const turn = det.corners && s.captured ? s.turn.update(signature(frame, det.corners)) : null;
-    if (turn?.changed) s.tracker = new PaperTracker();
-    const { shown, reset, moving, blurry, progress: frac } = s.tracker.update(det, now, flowFrame(flowCanvas, frame));
+    const gray = flowFrame(flowCanvas, frame);
+    let tracked = s.tracker.update(det, now, gray);
+    // ページ比較にも安定化した枠を使い、四隅の誤検出による待ち直しを避ける。
+    const turn = det.corners && tracked.shown && !tracked.moving && s.captured
+      ? s.turn.update(signature(frame, tracked.shown)) : null;
+    if (turn?.changed) {
+      s.tracker = new PaperTracker();
+      tracked = s.tracker.update(det, now, gray);
+    }
+    const { shown, reset, moving, blurry, progress: frac } = tracked;
     const cs = det.corners && shown;
     setCorners(shown);
     if (reset || moving || turn?.changed || !cs) {

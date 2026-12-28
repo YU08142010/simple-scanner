@@ -1,5 +1,5 @@
 // 端末内(OpenCV.js)での用紙検出。backend/app/scan.py の detect_corners と同じ手順。
-// 入力は低解像度(長辺480px程度)のフレームを想定する。
+// 入力は低解像度(長辺800px程度)のフレームを想定する。
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export type Pt = [number, number];
 const INSET = 0.99; // backend/app/scan.py と同じ値
@@ -70,7 +70,44 @@ function refine(cv: any, quad: Pt[], contour: Pt[], w: number, h: number): Pt[] 
   return far ? quad : out;
 }
 
-function quadFromMask(cv: any, mask: any, minArea: number, maxArea: number): Pt[] | null {
+// scan.py の _paper_score と同じ位置で四辺の内外を比較する。
+function paperScore(q: Pt[], gray: any): number {
+  const w = gray.cols, h = gray.rows;
+  const data = gray.data;
+  const grayAt = (x: number, y: number) =>
+    data[Math.min(h - 1, Math.max(0, Math.round(y))) * w + Math.min(w - 1, Math.max(0, Math.round(x)))];
+  const sides = q.map(([x, y], i) => {
+    const [bx, by] = q[(i + 1) % 4];
+    const dx = bx - x, dy = by - y;
+    return { dx, dy, len: Math.hypot(dx, dy) };
+  });
+  const lengths = sides.map((s) => s.len);
+  if (Math.min(...lengths) < 10) return 0;
+  let area = 0, skew = 0, contrast = 0, supported = 0;
+  for (let i = 0; i < 4; i++) {
+    const [x, y] = q[i];
+    const { dx, dy, len } = sides[i];
+    const prev = sides[(i + 3) % 4];
+    const cos = Math.abs(prev.dx * dx + prev.dy * dy) / (prev.len * len);
+    if (cos > .94 || prev.dx * dy <= prev.dy * dx) return 0;
+    skew += cos;
+    area += x * dy - y * dx;
+    const ox = -7 * dy / len, oy = 7 * dx / len;
+    const diffs = [];
+    for (let j = 0; j < 13; j++) {
+      const t = .12 + .76 * j / 12;
+      const px = x + dx * t, py = y + dy * t;
+      diffs.push(grayAt(px + ox, py + oy) - grayAt(px - ox, py - oy));
+    }
+    const median = diffs.sort((a, b) => a - b)[6];
+    if (median >= 5) supported++;
+    contrast += Math.min(1, Math.max(0, median / 35));
+  }
+  if (supported < 3) return 0;
+  return area / (w * h) + contrast / 4 + .4 * Math.min(...lengths) / Math.max(...lengths) - .5 * skew / 4;
+}
+
+function quadsFromMask(cv: any, mask: any, minArea: number, maxArea: number): Pt[][] {
   const w = mask.cols;
   const h = mask.rows;
   const contours = new cv.MatVector();
@@ -82,7 +119,7 @@ function quadFromMask(cv: any, mask: any, minArea: number, maxArea: number): Pt[
     items.push({ c, area: cv.contourArea(c) });
   }
   items.sort((a, b) => b.area - a.area);
-  let result: Pt[] | null = null;
+  const result: Pt[][] = [];
   for (const { c, area } of items.slice(0, 5)) {
     if (area < minArea) break;
     if (area > maxArea) continue;
@@ -101,13 +138,12 @@ function quadFromMask(cv: any, mask: any, minArea: number, maxArea: number): Pt[
           const data = c.data32S as Int32Array;
           const contour: Pt[] = [];
           for (let i = 0; i < data.length; i += 2) contour.push([data[i], data[i + 1]]);
-          result = refine(cv, pts, contour, w, h);
+          result.push(orderPoints(refine(cv, pts, contour, w, h)));
         }
         break;
       }
     }
     hull.delete();
-    if (result) break;
   }
   items.forEach(({ c }) => c.delete());
   contours.delete();
@@ -131,29 +167,45 @@ export function detectWithCv(cv: any, canvas: HTMLCanvasElement): Detection {
     const h = gray.rows;
     const total = w * h;
 
-    cv.Canny(gray, edges, 40, 120);
-    cv.dilate(edges, edges, kernel, anchor, 2);
-    cv.morphologyEx(edges, edges, cv.MORPH_CLOSE, kernel, anchor, 3);
-    const filled = edges.clone();
-    extra.push(filled);
-    const cs = new cv.MatVector();
-    const hr = new cv.Mat();
-    cv.findContours(edges, cs, hr, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
-    cv.drawContours(filled, cs, -1, new cv.Scalar(255), cv.FILLED);
-    cs.delete();
-    hr.delete();
+    const mean = new cv.Mat(), std = new cv.Mat();
+    extra.push(mean, std);
+    cv.meanStdDev(gray, mean, std);
+    const high = Math.min(120, Math.max(18, 2 * std.data64F[0]));
+    const edgeMask = (threshold: number) => {
+      cv.Canny(gray, edges, threshold / 3, threshold);
+      cv.dilate(edges, edges, kernel, anchor, 2);
+      cv.morphologyEx(edges, edges, cv.MORPH_CLOSE, kernel, anchor, 3);
+      const filled = edges.clone();
+      extra.push(filled);
+      const cs = new cv.MatVector();
+      const hr = new cv.Mat();
+      cv.findContours(edges, cs, hr, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+      cv.drawContours(filled, cs, -1, new cv.Scalar(255), cv.FILLED);
+      cs.delete();
+      hr.delete();
+      return filled;
+    };
 
     cv.threshold(gray, otsu, 0, 255, cv.THRESH_BINARY + cv.THRESH_OTSU);
     cv.morphologyEx(otsu, otsu, cv.MORPH_OPEN, kernel, anchor, 2);
 
     let quad: Pt[] | null = null;
-    for (const m of [filled, otsu]) {
-      quad = quadFromMask(cv, m, 0.15 * total, 0.985 * total);
-      if (quad) break;
-    }
+    let best = 0;
+    const consider = (m: any) => {
+      for (const candidate of quadsFromMask(cv, m, 0.05 * total, 0.985 * total)) {
+        const score = paperScore(candidate, gray);
+        if (score > best) {
+          best = score;
+          quad = candidate;
+        }
+      }
+    };
+    consider(edgeMask(high));
+    consider(otsu);
+    if (!quad && high > 18) consider(edgeMask(18));
     let corners: Pt[] | null = null;
     if (quad) {
-      const q = orderPoints(quad).map(([x, y]) => [x / w, y / h] as Pt);
+      const q = (quad as Pt[]).map(([x, y]) => [x / w, y / h] as Pt);
       const cx = q.reduce((a, p) => a + p[0], 0) / 4;
       const cy = q.reduce((a, p) => a + p[1], 0) / 4;
       const clamp = (v: number) => Math.min(1, Math.max(0, v));

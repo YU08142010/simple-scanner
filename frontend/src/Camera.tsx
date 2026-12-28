@@ -1,3 +1,4 @@
+import { maxDelta, PaperTracker } from "./paperTracker";
 import Icon from "./Icon";
 import { submit } from "./queue";
 import { t } from "./i18n";
@@ -7,9 +8,6 @@ import { Detection, Pt, detectWithCv, loadCv } from "./detect";
 import { Settings, strength } from "./settings";
 
 const TICK_MS = 200; // 検出の間隔
-const STABLE_MS = 700; // 四隅が止まっているとみなして撮影するまでの時間
-const MOVE_TOL = 0.015; // 「止まっている」とみなす四隅の動き(画像に対する割合)
-const FOCUS_RATIO = 0.85; // 直近の最高値に対して、ピントが合っているとみなす比率
 const REARM_GONE_MS = 800; // 紙が見えなくなってから、次の自動撮影を許可するまでの時間
 const REARM_MOVE = 0.08; // 撮影済みの位置から動いたら、次の自動撮影を許可する
 const CHANGE_T = 0.15; // 紙が同じ位置のままでも、撮影済みの中身と(1 - 相関)がこれを超えたら別のページとみなす
@@ -52,7 +50,6 @@ const sigDiff = (a: Float32Array, b: Float32Array) => {
 
 type Flat = { dir: { id: number; name: string }; depth: number };
 
-const maxDelta = (a: Pt[], b: Pt[]) => Math.max(...a.map((p, i) => Math.max(Math.abs(p[0] - b[i][0]), Math.abs(p[1] - b[i][1]))));
 
 const stamp = () => {
   const d = new Date();
@@ -90,12 +87,10 @@ export default function Camera(props: {
   const folderRef = useRef(folder);
   folderRef.current = folder;
   const st = useRef({
-    ref: null as Pt[] | null,
-    since: 0,
+    tracker: new PaperTracker(),
     gone: 0,
     armed: props.armed,
     captured: null as Pt[] | null,
-    peaks: [] as { t: number; s: number }[],
     busy: false,
     last: null as Pt[] | null,
     sig: null as Float32Array | null, // 撮影済みの紙の中身
@@ -106,24 +101,28 @@ export default function Camera(props: {
   const [status, setStatus] = useState<"idle" | "ok" | "blur">("idle");
   const [flash, setFlash] = useState(false);
 
-  const grab = async () => {
+  const snapshot = (c = document.createElement("canvas")) => {
     const v = video.current;
     if (!v || !v.videoWidth) return null;
-    const c = document.createElement("canvas");
-    c.width = v.videoWidth;
-    c.height = v.videoHeight;
+    if (c.width !== v.videoWidth) c.width = v.videoWidth;
+    if (c.height !== v.videoHeight) c.height = v.videoHeight;
     c.getContext("2d")!.drawImage(v, 0, 0);
+    return c;
+  };
+
+  const grab = async (c = snapshot()) => {
+    if (!c) return null;
     return new Promise<Blob | null>((r) => c.toBlob(r, "image/jpeg", 0.92));
   };
 
-  const capture = async (cs: Pt[] | null, pre?: Blob) => {
+  const capture = async (cs: Pt[] | null, pre?: Blob, full?: HTMLCanvasElement) => {
     const v = video.current;
     const s = st.current;
     if (!v || !v.videoWidth || s.busy) return;
     s.busy = true;
     setBusy(true);
     try {
-      const blob = pre ?? (await grab());
+      const blob = pre ?? (await grab(full));
       if (!blob) throw new Error("capture failed");
       setFlash(true);
       setTimeout(() => setFlash(false), 150);
@@ -146,9 +145,7 @@ export default function Camera(props: {
       setCount((n) => n + 1);
       s.armed = false;
       s.captured = cs ?? s.last;
-      s.ref = null;
-      s.since = 0;
-      s.peaks = [];
+      s.tracker = new PaperTracker();
       s.cands = [];
       s.gen++;
       s.busy = false;
@@ -165,32 +162,26 @@ export default function Camera(props: {
     else onClose();
   };
 
-  const handle = (det: Detection, frame: HTMLCanvasElement) => {
+  const handle = (det: Detection, frame: HTMLCanvasElement, full: HTMLCanvasElement) => {
     const s = st.current;
     const now = performance.now();
     const cs = det.corners;
-    setCorners(cs);
+    const { shown, reset, blurry, progress: frac } = s.tracker.update(det, now);
+    setCorners(shown);
+    if (reset) {
+      s.gen++;
+      s.cands = [];
+    }
     s.last = cs;
     if (!cs) {
       s.gone ||= now;
       if (now - s.gone >= REARM_GONE_MS) s.armed = true;
-      s.ref = null;
-      s.cands = [];
-      setProgress(0);
+      if (!shown) setProgress(0);
       setStatus("idle");
       return;
     }
     s.gone = 0;
     if (s.captured && maxDelta(cs, s.captured) > REARM_MOVE) s.armed = true;
-    if (!s.ref || maxDelta(cs, s.ref) > MOVE_TOL) {
-      s.ref = cs;
-      s.since = now;
-    }
-    s.peaks = [...s.peaks.filter((p) => now - p.t < 3000), { t: now, s: det.sharpness }];
-    const peak = Math.max(...s.peaks.map((p) => p.s));
-    const blurry = det.sharpness < FOCUS_RATIO * peak;
-    if (blurry) s.since = now; // ピントが合うまで待つ
-    const frac = Math.min(1, (now - s.since) / STABLE_MS);
     // 紙を外さなくても、中身が撮影済みと違えば(ページをめくった)次を撮れる
     const sig = signature(frame, cs);
     const turned = !!(s.captured && s.sig && sig && sigDiff(sig, s.sig) > CHANGE_T);
@@ -201,19 +192,19 @@ export default function Camera(props: {
       s.cands = [];
       return;
     }
-    if (!blurry && frac >= CANDIDATE_FROM && !s.grabbing && s.cands.length < CANDIDATES) {
+    if (frac < 1 && !blurry && frac >= CANDIDATE_FROM && !s.grabbing && s.cands.length < CANDIDATES) {
       s.grabbing = true;
       const gen = s.gen;
-      void grab()
+      void grab(full)
         .then((blob) => blob && gen === s.gen && s.cands.push({ blob, s: det.sharpness, cs }))
         .finally(() => (s.grabbing = false));
     }
     if (frac >= 1) {
-      const best = s.cands.reduce<(typeof s.cands)[number] | null>((a, c) => (!a || c.s > a.s ? c : a), null);
+      const best = s.cands.filter((c) => c.s >= det.sharpness).reduce<(typeof s.cands)[number] | null>((a, c) => (!a || c.s > a.s ? c : a), null);
       s.armed = false;
       s.captured = best?.cs ?? cs;
       s.sig = sig ?? s.sig;
-      void capture(best?.cs ?? cs, best?.blob);
+      void capture(best?.cs ?? cs, best?.blob, full);
     }
   };
 
@@ -228,18 +219,22 @@ export default function Camera(props: {
       return blob ? api.detect(blob) : { corners: null, sharpness: 0 };
     };
 
+    const buffer = document.createElement("canvas");
     const tick = async () => {
       if (stopped) return;
       const v = video.current;
       if (v && v.videoWidth && !st.current.busy) {
-        const k = 480 / Math.max(v.videoWidth, v.videoHeight);
+        // 判定の応答を待つ間に映像が動いても、検出したフレームそのものを保存する。
+        const full = snapshot(buffer)!;
+        const gen = st.current.gen;
+        const k = Math.min(1, 800 / Math.max(v.videoWidth, v.videoHeight));
         const w = work.current;
         w.width = Math.round(v.videoWidth * k);
         w.height = Math.round(v.videoHeight * k);
-        w.getContext("2d")!.drawImage(v, 0, 0, w.width, w.height);
+        w.getContext("2d")!.drawImage(full, 0, 0, w.width, w.height);
         try {
           const det = await detectFrame(w);
-          if (!stopped) handle(det, w);
+          if (!stopped && !st.current.busy && gen === st.current.gen) handle(det, w, full);
         } catch {
           // 一時的な失敗は次の周期で再試行する
         }

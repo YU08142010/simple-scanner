@@ -209,6 +209,7 @@ def apply_scan(
     saturation: float | None = None,
     contrast: float | None = None,
     source: str = "original",
+    refine_camera: bool = False,
 ) -> None:
     """原本(または補正済み画像)から補正済み画像を作り直す(DBのコミットは呼び出し側)。"""
     sat, con = _strength(saturation, contrast)
@@ -217,7 +218,7 @@ def apply_scan(
         full = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
         out = scan.warp(scan.load_bgr(str(config.STORAGE_DIR / p.processed_path)), corners or full)
     else:
-        used, out = scan.process(str(config.STORAGE_DIR / p.file_path), corners, sat, con)
+        used, out = scan.process(str(config.STORAGE_DIR / p.file_path), corners, sat, con, refine_camera=refine_camera)
         p.corners = json.dumps(used)
     new_rel = storage.save_processed(p.file_path, out)
     storage.write_thumb(new_rel, p.thumb_path)
@@ -240,7 +241,7 @@ def run_pipeline(
             return
         doc_id = p.document_id
         try:
-            apply_scan(p, corners, saturation, contrast)
+            apply_scan(p, corners, saturation, contrast, refine_camera=True)
         except Exception:
             p.scan_status = "failed"
         db.commit()

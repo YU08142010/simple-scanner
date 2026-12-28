@@ -198,3 +198,29 @@ def test_crop_again_from_the_processed_image(client):
     after = size(client.get(f"/api/documents/{doc['id']}/pages/{pid}/file").content)
     assert abs(after[0] - before[0] * 0.5) <= 2 and after[1] == before[1]  # 補正済みの左半分だけになる
     assert client.get(f"/api/documents/{doc['id']}/pages/{pid}/file?original=true").content == orig  # 原本は変わらない
+
+
+def test_paper_wins_over_larger_printed_frame():
+    img = np.full((600, 800, 3), 165, np.uint8)
+    cv2.rectangle(img, (30, 60), (390, 540), (10, 10, 10), 4)
+    assert scan.detect_corners(img) is None
+    cv2.rectangle(img, (480, 100), (760, 490), (235, 235, 235), -1)
+    found = scan.detect_corners(img)
+    assert found and np.allclose(found[0], [.6, 1 / 6], atol=.015)
+
+
+def test_faint_paper_and_dark_grid():
+    img = np.full((600, 800, 3), 215, np.uint8)
+    cv2.rectangle(img, (120, 90), (680, 510), (230, 230, 230), -1)
+    for x in range(180, 650, 40):
+        cv2.line(img, (x, 150), (x, 450), (20, 20, 20), 3)
+    cv2.rectangle(img, (180, 150), (620, 450), (20, 20, 20), 3)
+    found = scan.detect_corners(img)
+    assert found and np.allclose(found[0], [.15, .15], atol=.015)
+
+
+def test_capture_refines_edges_and_preserves_uncertain_corners():
+    img = synthetic_photo()
+    rough = (PAPER + [.012, -.008]).tolist()
+    assert np.allclose(scan.refine_capture(img, rough), PAPER, atol=.004)
+    assert scan.refine_capture(np.zeros_like(img), rough) == rough

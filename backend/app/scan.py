@@ -30,7 +30,32 @@ def _is_full_frame(q: np.ndarray, w: int, h: int, margin: float = 0.015) -> bool
     return bool(near.all())
 
 
-def _quad_from_mask(mask: np.ndarray, min_area: float, max_area: float) -> np.ndarray | None:
+def _paper_score(q: np.ndarray, gray: np.ndarray) -> float:
+    """紙の四辺で内外の明るさを比較。印刷の枠線は両側が同じ明るさになる。"""
+    h, w = gray.shape
+    sides = np.roll(q, -1, axis=0) - q
+    lengths = np.linalg.norm(sides, axis=1)
+    if lengths.min() < 10 or not cv2.isContourConvex(q):
+        return 0
+    unit = sides / lengths[:, None]
+    skew = np.abs((unit * np.roll(unit, 1, axis=0)).sum(axis=1))
+    if skew.max() > 0.94:
+        return 0
+    samples = q[:, None] + sides[:, None] * np.linspace(.12, .88, 13)[None, :, None]
+    offsets = np.stack([-unit[:, 1], unit[:, 0]], axis=1)[:, None] * 7
+
+    def values(points):
+        x, y = np.rint(points).astype(int).T
+        return gray[y.clip(0, h - 1), x.clip(0, w - 1)].astype(float)
+
+    contrast = np.median(values(samples + offsets) - values(samples - offsets), axis=0)
+    if (contrast >= 5).sum() < 3:
+        return 0
+    return float(2 * cv2.contourArea(q) / (w * h) + np.clip(contrast / 35, 0, 1).mean()
+                 + .4 * lengths.min() / lengths.max() - .5 * skew.mean())
+
+
+def _quads_from_mask(mask: np.ndarray, min_area: float, max_area: float):
     h, w = mask.shape[:2]
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     for c in sorted(contours, key=cv2.contourArea, reverse=True)[:5]:
@@ -46,9 +71,8 @@ def _quad_from_mask(mask: np.ndarray, min_area: float, max_area: float) -> np.nd
             if len(approx) == 4:
                 quad = approx.reshape(4, 2)
                 if not _is_full_frame(quad, w, h):
-                    return _refine(quad, c, w, h)
+                    yield order_points(_refine(quad, c, w, h))
                 break
-    return None
 
 
 def _refine(quad: np.ndarray, contour: np.ndarray, w: int, h: int) -> np.ndarray:
@@ -96,22 +120,68 @@ def detect_corners(img: np.ndarray) -> list[list[float]] | None:
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
 
     # 1. 輪郭(エッジ)で囲まれた領域。白い余白や印刷の濃淡に左右されにくい
-    edges = cv2.Canny(gray, 40, 120)
-    edges = cv2.morphologyEx(cv2.dilate(edges, kernel, iterations=2), cv2.MORPH_CLOSE, kernel, iterations=3)
-    filled = edges.copy()
-    cnts, _ = cv2.findContours(edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    cv2.drawContours(filled, cnts, -1, 255, thickness=cv2.FILLED)
+    high = min(120, max(18, 2 * gray.std()))
+
+    def edge_mask(threshold):
+        edges = cv2.Canny(gray, threshold / 3, threshold)
+        edges = cv2.morphologyEx(cv2.dilate(edges, kernel, iterations=2), cv2.MORPH_CLOSE, kernel, iterations=3)
+        filled = edges.copy()
+        cnts, _ = cv2.findContours(edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        cv2.drawContours(filled, cnts, -1, 255, thickness=cv2.FILLED)
+        return filled
+
     # 2. 明るい領域(暗い机の上の明るい紙)
     _, otsu = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    masks = [filled, cv2.morphologyEx(otsu, cv2.MORPH_OPEN, kernel, iterations=2)]
 
-    for m in masks:
-        quad = _quad_from_mask(m, 0.05 * total, 0.985 * total)
-        if quad is not None:
-            q = order_points(quad) / np.array([sw, sh], dtype=np.float32)
-            q = q.mean(axis=0) + (q - q.mean(axis=0)) * INSET  # 輪郭を膨らませた分、机が縁に写らないよう内側へ寄せる
-            return np.clip(q, 0, 1).round(4).tolist()
-    return None
+    def candidates(mask):
+        return _quads_from_mask(mask, 0.05 * total, 0.985 * total)
+
+    def pick(quads):
+        scored = ((_paper_score(q, gray), q) for q in quads)
+        score, quad = max(scored, key=lambda item: item[0], default=(0, None))
+        return quad if score > 0 else None
+
+    bright = cv2.morphologyEx(otsu, cv2.MORPH_OPEN, kernel, iterations=2)
+    best = pick([*candidates(edge_mask(high)), *candidates(bright)])
+    # 濃い印刷で全体の分散が大きくても、薄い紙の境界を拾う。
+    if best is None and high > 18:
+        best = pick(candidates(edge_mask(18)))
+    if best is None:
+        return None
+    q = best / np.array([sw, sh], dtype=np.float32)
+    q = q.mean(axis=0) + (q - q.mean(axis=0)) * INSET
+    return np.clip(q, 0, 1).round(4).tolist()
+
+
+def refine_capture(img: np.ndarray, corners: list[list[float]]) -> list[list[float]]:
+    """撮影画像の各辺の近傍で、背景から紙へ明るくなる境界を探す。"""
+    h, w = img.shape[:2]
+    size = np.array([w, h], np.float32)
+    quad = np.array(corners, np.float32) * size
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    radius = max(5, round(min(w, h) * .025))
+    distances = np.arange(-radius, radius + 1, dtype=np.float32)
+    points = []
+    for a, b in zip(quad, np.roll(quad, -1, axis=0)):
+        dx, dy = b - a
+        length = np.hypot(dx, dy)
+        if length < 20:
+            return corners
+        normal = np.array([-dy, dx]) / length
+        line = np.linspace(a, b, 100, dtype=np.float32)[12:-12]
+        coords = line[:, None] + normal * distances[:, None]
+        strip = cv2.remap(gray, coords, None, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        grad = strip[:, 4:].astype(float) - strip[:, :-4]
+        indices = np.argmax(grad * (1 - .6 * np.abs(distances[2:-2]) / radius), axis=1)
+        rows = np.arange(len(line))
+        valid = grad[rows, indices] >= 8
+        if valid.sum() < len(line) * .6:
+            return corners
+        points.append(coords[rows, indices + 2][valid])
+    fitted = _refine(quad, np.concatenate(points), w, h)
+    if not cv2.isContourConvex(fitted) or np.max(np.abs(fitted - quad)) > 1.5 * radius:
+        return corners
+    return np.clip(fitted / size, 0, 1).round(5).tolist()
 
 
 def warp(img: np.ndarray, corners: list[list[float]]) -> np.ndarray:
@@ -192,8 +262,11 @@ def process(
     corners: list[list[float]] | None,
     saturation: float = 0.0,
     contrast: float = 0.0,
+    refine_camera: bool = False,
 ) -> tuple[list[list[float]], np.ndarray]:
     """corners が None なら自動検出(失敗時は画像全体)。(使った角, 補正済み画像) を返す。"""
     img = load_bgr(path)
     used = corners or detect_corners(img) or [list(p) for p in FULL]
+    if refine_camera and corners:
+        used = refine_capture(img, corners)
     return used, enhance(warp(img, used), saturation, contrast)

@@ -30,9 +30,9 @@ def _is_full_frame(q: np.ndarray, w: int, h: int, margin: float = 0.015) -> bool
     return bool(near.all())
 
 
-def _paper_score(q: np.ndarray, gray: np.ndarray) -> float:
+def _paper_score(q: np.ndarray, color: np.ndarray) -> float:
     """紙の四辺で内外の明るさを比較。印刷の枠線は両側が同じ明るさになる。"""
-    h, w = gray.shape
+    h, w = color.shape[:2]
     sides = np.roll(q, -1, axis=0) - q
     lengths = np.linalg.norm(sides, axis=1)
     if lengths.min() < 10 or not cv2.isContourConvex(q):
@@ -42,14 +42,17 @@ def _paper_score(q: np.ndarray, gray: np.ndarray) -> float:
     if skew.max() > 0.94:
         return 0
     samples = q[:, None] + sides[:, None] * np.linspace(.12, .88, 13)[None, :, None]
-    offsets = np.stack([-unit[:, 1], unit[:, 0]], axis=1)[:, None] * 7
+    offsets = np.stack([-unit[:, 1], unit[:, 0]], axis=1)[:, None] * 11
 
     def values(points):
         x, y = np.rint(points).astype(int).T
-        return gray[y.clip(0, h - 1), x.clip(0, w - 1)].astype(float)
+        return color[y.clip(0, h - 1), x.clip(0, w - 1)].astype(float)
 
-    contrast = np.median(values(samples + offsets) - values(samples - offsets), axis=0)
-    if (contrast >= 5).sum() < 3:
+    inside, outside = values(samples + offsets), values(samples - offsets)
+    # チャンネルごとの中央値で、同じ明るさの異なる色や背景より暗い紙も拾う。
+    contrast = np.abs(np.median(inside - outside, axis=0)).max(axis=1)
+    light = np.median(inside.mean(axis=2), axis=0)
+    if ((contrast >= 2) & (light >= 65)).sum() < 3:
         return 0
     return float(2 * cv2.contourArea(q) / (w * h) + np.clip(contrast / 35, 0, 1).mean()
                  + .4 * lengths.min() / lengths.max() - .5 * skew.mean())
@@ -109,13 +112,27 @@ def _refine(quad: np.ndarray, contour: np.ndarray, w: int, h: int) -> np.ndarray
     return out if np.abs(out - quad).max() < 0.1 * diag else quad
 
 
+def _background_mask(color: np.ndarray) -> np.ndarray:
+    """画面の縁の代表色とばらつきから、紙の候補を抽出する。"""
+    border = np.concatenate([color[2, ::8], color[-3, ::8], color[::8, 2], color[::8, -3]])
+    background = np.partition(border, len(border) // 2, axis=0)[len(border) // 2]
+    spread = np.abs(border.astype(int) - background).max(axis=1)
+    threshold = max(2, 3 * int(np.partition(spread, len(spread) // 2)[len(spread) // 2]) + 1)
+    diff = cv2.absdiff(color, tuple(map(float, background)))
+    b, g, r = cv2.split(diff)
+    return cv2.compare(cv2.max(cv2.max(b, g), r), threshold, cv2.CMP_GE)
+
+
 def detect_corners(img: np.ndarray) -> list[list[float]] | None:
     """用紙の四隅を検出する。見つからなければ None。"""
     h, w = img.shape[:2]
     scale = 800 / max(h, w) if max(h, w) > 800 else 1.0
     small = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale != 1.0 else img
     sh, sw = small.shape[:2]
+    if min(sh, sw) < 20:
+        return None
     total = float(sh * sw)
+    color = cv2.GaussianBlur(small, (5, 5), 0)
     gray = cv2.GaussianBlur(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), (7, 7), 0)
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
 
@@ -137,12 +154,16 @@ def detect_corners(img: np.ndarray) -> list[list[float]] | None:
         return _quads_from_mask(mask, 0.05 * total, 0.985 * total)
 
     def pick(quads):
-        scored = ((_paper_score(q, gray), q) for q in quads)
+        scored = ((_paper_score(q, color), q) for q in quads)
         score, quad = max(scored, key=lambda item: item[0], default=(0, None))
         return quad if score > 0 else None
 
     bright = cv2.morphologyEx(otsu, cv2.MORPH_OPEN, kernel, iterations=2)
-    best = pick([*candidates(edge_mask(high)), *candidates(bright)])
+    # 色差マスクの小さな穴や途切れをつなぎ、残った欠けは凸包と辺の直線で補う。
+    foreground = cv2.morphologyEx(_background_mask(color), cv2.MORPH_OPEN, kernel)
+    bridge = cv2.getStructuringElement(cv2.MORPH_RECT, (21, 21))
+    repaired = cv2.morphologyEx(foreground, cv2.MORPH_CLOSE, bridge)
+    best = pick([*candidates(edge_mask(high)), *candidates(bright), *candidates(repaired)])
     # 濃い印刷で全体の分散が大きくても、薄い紙の境界を拾う。
     if best is None and high > 18:
         best = pick(candidates(edge_mask(18)))
@@ -158,7 +179,6 @@ def refine_capture(img: np.ndarray, corners: list[list[float]]) -> list[list[flo
     h, w = img.shape[:2]
     size = np.array([w, h], np.float32)
     quad = np.array(corners, np.float32) * size
-    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     radius = max(5, round(min(w, h) * .025))
     distances = np.arange(-radius, radius + 1, dtype=np.float32)
     points = []
@@ -170,8 +190,8 @@ def refine_capture(img: np.ndarray, corners: list[list[float]]) -> list[list[flo
         normal = np.array([-dy, dx]) / length
         line = np.linspace(a, b, 100, dtype=np.float32)[12:-12]
         coords = line[:, None] + normal * distances[:, None]
-        strip = cv2.remap(gray, coords, None, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-        grad = strip[:, 4:].astype(float) - strip[:, :-4]
+        strip = cv2.remap(img, coords, None, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        grad = cv2.absdiff(strip[:, 4:], strip[:, :-4]).max(axis=2)
         indices = np.argmax(grad * (1 - .6 * np.abs(distances[2:-2]) / radius), axis=1)
         rows = np.arange(len(line))
         valid = grad[rows, indices] >= 8

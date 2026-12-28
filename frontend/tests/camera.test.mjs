@@ -1,7 +1,8 @@
 // Run with node --test tests/camera.test.mjs on Node 22.18+
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PaperTracker } from "../src/paperTracker.ts";
+import { trackCorners } from "../src/opticalFlow.ts";
+import { PaperTracker, nextTick } from "../src/paperTracker.ts";
 import { detectWithCv, loadCv } from "../src/detect.ts";
 
 const frame = (offset = 0, sharpness = 100) => ({
@@ -16,9 +17,10 @@ test("small jitter, a missed detection and a focus spike do not restart the time
   assert.ok(jitter.shown[0][0] < .11);
   const lost = tracker.update({ corners: null, sharpness: 0 }, 400);
   assert.deepEqual(lost.shown, jitter.shown);
-  assert.equal(lost.progress, 0);
-  assert.ok(tracker.update(frame(), 600).progress < 1);
-  assert.equal(tracker.update(frame(), 800).progress, 1);
+  assert.equal(lost.progress, jitter.progress);
+  assert.equal(tracker.update(frame(), 600).progress, jitter.progress);
+  assert.ok(tracker.update(frame(), 800).progress < 1);
+  assert.equal(tracker.update(frame(), 1100).progress, 1);
 });
 
 test("blur, movement and removal cannot trigger the shutter", () => {
@@ -82,4 +84,68 @@ test("failed save re-arms the shutter without moving the paper or reusing stale 
   state.tracker.update(frame(), 1500);
   assert.ok(state.armed && state.retryAfter === 2300);
   assert.equal(state.tracker.update(frame(), 2300).progress, 1);
+});
+
+test("one corner oscillating by 1.2% is filtered and the shutter still fires", () => {
+  const tracker = new PaperTracker();
+  let ready = false;
+  for (let i = 0; i < 16; i++) {
+    const det = frame();
+    det.corners[0][0] += i % 2 ? .012 : -.012;
+    const state = tracker.update(det, i * 200);
+    if (i) {
+      assert.ok(!state.reset);
+      assert.ok(Math.abs(state.shown[0][0] - .1) < .012);
+    }
+    ready ||= state.progress === 1;
+  }
+  assert.ok(ready);
+});
+
+test("gauge pauses for blur, slows with shake, decays for movement and resets for displacement", () => {
+  const tracker = new PaperTracker();
+  tracker.update(frame(), 0);
+  const stable = tracker.update(frame(), 200).progress;
+  const shake = tracker.update(frame(.023), 400).progress;
+  assert.ok(shake > stable && shake < stable * 2);
+  assert.equal(tracker.update(frame(0, 5), 500).progress, shake);
+  const moving = tracker.update(frame(.045), 600);
+  assert.ok(moving.moving && moving.progress > 0 && moving.progress < shake);
+  assert.equal(tracker.update(frame(-.06), 700).progress, 0);
+  assert.equal(nextTick(30), 90);
+  assert.equal(nextTick(160), 16);
+});
+
+test("optical flow follows the page during brief loss without triggering a capture", () => {
+  const image = (dx, dy) => {
+    const pixels = new Uint8Array(160 * 120);
+    for (let y = 12 + dy; y < 108 + dy; y++) pixels.fill(210, y * 160 + 16 + dx, y * 160 + 144 + dx);
+    return { width: 160, height: 120, pixels };
+  };
+  const first = image(0, 0), next = image(3, -2);
+  const flow = trackCorners(first, next, frame().corners);
+  for (const offset of flow) assert.deepEqual(offset, [3 / 160, -2 / 120]);
+  const tracker = new PaperTracker();
+  tracker.update(frame(), 0, first);
+  const hold = tracker.update({ corners: null, sharpness: 0 }, 200, next);
+  assert.equal(hold.shown[0][0], .1 + 3 / 160);
+  assert.equal(hold.progress, 0);
+  assert.equal(tracker.update({ corners: null, sharpness: 0 }, 550, next).shown, null);
+});
+
+test("device detects a darker sheet, faint boundaries and equal-luminance colors with a gap", async () => {
+  const cv = await loadCv();
+  for (const [desk, paper] of [[[230,230,230],220], [[228,228,228],230], [[226,181,245],202]]) {
+    const det = detectWithCv({
+      ...cv,
+      imread() {
+        const bg = new cv.Scalar(...desk, 255);
+        const m = new cv.Mat(600, 800, cv.CV_8UC4, bg);
+        cv.rectangle(m, new cv.Point(120, 90), new cv.Point(680, 510), new cv.Scalar(paper,paper,paper,255), -1);
+        cv.rectangle(m, new cv.Point(392, 90), new cv.Point(407, 510), bg, -1);
+        return m;
+      },
+    }, {});
+    assert.ok(det.corners && Math.abs(det.corners[0][0] - .15) < .02 && Math.abs(det.corners[2][0] - .85) < .02);
+  }
 });

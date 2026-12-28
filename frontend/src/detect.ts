@@ -70,12 +70,31 @@ function refine(cv: any, quad: Pt[], contour: Pt[], w: number, h: number): Pt[] 
   return far ? quad : out;
 }
 
+const median = (v: number[]) => v.sort((a, b) => a - b)[Math.floor(v.length / 2)];
+
+// scan.py の _background_mask と同じ間隔で縁を採色する。
+function backgroundMask(cv: any, color: any) {
+  const w = color.cols, h = color.rows;
+  const mask = new cv.Mat(h, w, cv.CV_8UC1);
+  const data = color.data;
+  const border: number[] = [];
+  for (let x = 0; x < w; x += 8) border.push(2 * w + x, (h - 3) * w + x);
+  for (let y = 0; y < h; y += 8) border.push(y * w + 2, y * w + w - 3);
+  const [r, g, b] = [0, 1, 2].map((c) => median(border.map((i) => data[i * 4 + c])));
+  const diff = (i: number) => Math.max(Math.abs(data[i * 4] - r),
+    Math.abs(data[i * 4 + 1] - g), Math.abs(data[i * 4 + 2] - b));
+  const threshold = Math.max(2, 3 * median(border.map(diff)) + 1);
+  const dst = mask.data;
+  for (let i = 0; i < w * h; i++) dst[i] = diff(i) >= threshold ? 255 : 0;
+  return mask;
+}
+
 // scan.py の _paper_score と同じ位置で四辺の内外を比較する。
-function paperScore(q: Pt[], gray: any): number {
-  const w = gray.cols, h = gray.rows;
-  const data = gray.data;
-  const grayAt = (x: number, y: number) =>
-    data[Math.min(h - 1, Math.max(0, Math.round(y))) * w + Math.min(w - 1, Math.max(0, Math.round(x)))];
+function paperScore(q: Pt[], color: any): number {
+  const w = color.cols, h = color.rows;
+  const data = color.data;
+  const index = (x: number, y: number) =>
+    4 * (Math.min(h - 1, Math.max(0, Math.round(y))) * w + Math.min(w - 1, Math.max(0, Math.round(x))));
   const sides = q.map(([x, y], i) => {
     const [bx, by] = q[(i + 1) % 4];
     const dx = bx - x, dy = by - y;
@@ -92,16 +111,19 @@ function paperScore(q: Pt[], gray: any): number {
     if (cos > .94 || prev.dx * dy <= prev.dy * dx) return 0;
     skew += cos;
     area += x * dy - y * dx;
-    const ox = -7 * dy / len, oy = 7 * dx / len;
-    const diffs = [];
+    const ox = -11 * dy / len, oy = 11 * dx / len;
+    const diffs: number[][] = [[], [], []];
+    const light = [];
     for (let j = 0; j < 13; j++) {
       const t = .12 + .76 * j / 12;
       const px = x + dx * t, py = y + dy * t;
-      diffs.push(grayAt(px + ox, py + oy) - grayAt(px - ox, py - oy));
+      const inside = index(px + ox, py + oy), outside = index(px - ox, py - oy);
+      for (let c = 0; c < 3; c++) diffs[c].push(data[inside + c] - data[outside + c]);
+      light.push((data[inside] + data[inside + 1] + data[inside + 2]) / 3);
     }
-    const median = diffs.sort((a, b) => a - b)[6];
-    if (median >= 5) supported++;
-    contrast += Math.min(1, Math.max(0, median / 35));
+    const difference = Math.max(...diffs.map((channel) => Math.abs(median(channel))));
+    if (difference >= 2 && median(light) >= 65) supported++;
+    contrast += Math.min(1, difference / 35);
   }
   if (supported < 3) return 0;
   return area / (w * h) + contrast / 4 + .4 * Math.min(...lengths) / Math.max(...lengths) - .5 * skew / 4;
@@ -165,7 +187,11 @@ export function detectWithCv(cv: any, canvas: HTMLCanvasElement): Detection {
     cv.GaussianBlur(raw, gray, new cv.Size(7, 7), 0);
     const w = gray.cols;
     const h = gray.rows;
+    if (Math.min(w, h) < 20) return { corners: null, sharpness: 0 };
     const total = w * h;
+    const color = new cv.Mat();
+    extra.push(color);
+    cv.GaussianBlur(src, color, new cv.Size(5, 5), 0);
 
     const mean = new cv.Mat(), std = new cv.Mat();
     extra.push(mean, std);
@@ -193,7 +219,7 @@ export function detectWithCv(cv: any, canvas: HTMLCanvasElement): Detection {
     let best = 0;
     const consider = (m: any) => {
       for (const candidate of quadsFromMask(cv, m, 0.05 * total, 0.985 * total)) {
-        const score = paperScore(candidate, gray);
+        const score = paperScore(candidate, color);
         if (score > best) {
           best = score;
           quad = candidate;
@@ -202,6 +228,12 @@ export function detectWithCv(cv: any, canvas: HTMLCanvasElement): Detection {
     };
     consider(edgeMask(high));
     consider(otsu);
+    const foreground = backgroundMask(cv, color);
+    const bridge = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(21, 21));
+    extra.push(foreground, bridge);
+    cv.morphologyEx(foreground, foreground, cv.MORPH_OPEN, kernel);
+    cv.morphologyEx(foreground, foreground, cv.MORPH_CLOSE, bridge);
+    consider(foreground);
     if (!quad && high > 18) consider(edgeMask(18));
     let corners: Pt[] | null = null;
     if (quad) {

@@ -224,3 +224,14 @@ def test_capture_refines_edges_and_preserves_uncertain_corners():
     rough = (PAPER + [.012, -.008]).tolist()
     assert np.allclose(scan.refine_capture(img, rough), PAPER, atol=.004)
     assert scan.refine_capture(np.zeros_like(img), rough) == rough
+
+
+def test_background_color_and_interrupted_paper_edges():
+    for desk, paper in [((230, 230, 230), 220), ((228, 228, 228), 230), ((245, 181, 226), 202)]:
+        img = np.empty((600, 800, 3), np.uint8)
+        img[:] = desk
+        img[90:511, 120:681] = paper
+        img[:, 392:408] = desk  # 背景色の帯で紙の輪郭が上下とも途切れる
+        found = scan.detect_corners(img)
+        expected = [[.15, .15], [.85, .15], [.85, .85], [.15, .85]]
+        assert found and np.allclose(found, expected, atol=.02), (desk, found)

@@ -1,13 +1,13 @@
-import { maxDelta, PaperTracker, PageTurn, retryCapture } from "./paperTracker";
+import { flowFrame } from "./opticalFlow";
+import { nextTick, maxDelta, PaperTracker, PageTurn, retryCapture } from "./paperTracker";
 import Icon from "./Icon";
 import { submit } from "./queue";
 import { t } from "./i18n";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { Detection, Pt, detectWithCv, loadCv } from "./detect";
 import { Settings, strength } from "./settings";
 
-const TICK_MS = 200; // 検出の間隔
 const REARM_GONE_MS = 800; // 紙が見えなくなってから、次の自動撮影を許可するまでの時間
 const REARM_MOVE = 0.08; // 撮影済みの位置から動いたら、次の自動撮影を許可する
 const SIG = 32; // 中身の比較に使う縮小画像の一辺
@@ -68,7 +68,8 @@ export default function Camera(props: {
   const queuedRef = useRef(false);
   const [count, setCount] = useState(0);
   const video = useRef<HTMLVideoElement>(null);
-  const work = useRef<HTMLCanvasElement>(document.createElement("canvas"));
+  const flowCanvas = useMemo(() => document.createElement("canvas"), []);
+  const work = useMemo(() => document.createElement("canvas"), []);
   const [corners, setCorners] = useState<Pt[] | null>(null);
   const [progress, setProgress] = useState(0);
   const [ratio, setRatio] = useState(3 / 4);
@@ -113,7 +114,7 @@ export default function Camera(props: {
     const v = video.current;
     const s = st.current;
     if (!v || !v.videoWidth || s.busy) return;
-    const capturedSig = cs ? signature(work.current, cs) : null;
+    const capturedSig = cs ? signature(work, cs) : null;
     const targetFolder = folderRef.current;
     s.busy = true;
     setBusy(true);
@@ -165,12 +166,12 @@ export default function Camera(props: {
   const handle = (det: Detection, frame: HTMLCanvasElement, full: HTMLCanvasElement) => {
     const s = st.current;
     const now = performance.now();
-    const cs = det.corners;
-    const turn = cs && s.captured ? s.turn.update(signature(frame, cs)) : null;
+    const turn = det.corners && s.captured ? s.turn.update(signature(frame, det.corners)) : null;
     if (turn?.changed) s.tracker = new PaperTracker();
-    const { shown, reset, blurry, progress: frac } = s.tracker.update(det, now);
+    const { shown, reset, moving, blurry, progress: frac } = s.tracker.update(det, now, flowFrame(flowCanvas, frame));
+    const cs = det.corners && shown;
     setCorners(shown);
-    if (reset) {
+    if (reset || moving || turn?.changed || !cs) {
       s.gen++;
       s.cands = [];
     }
@@ -187,7 +188,7 @@ export default function Camera(props: {
     const auto = cfg.current.auto && now >= s.retryAfter && (s.armed || !!turn?.turned);
     setProgress(auto ? frac : 0);
     setStatus(!auto ? "idle" : blurry ? "blur" : "ok");
-    if (!auto) {
+    if (!auto || moving) {
       s.cands = [];
       return;
     }
@@ -218,24 +219,37 @@ export default function Camera(props: {
     const buffer = document.createElement("canvas");
     const tick = async () => {
       if (stopped) return;
+      const started = performance.now();
       const v = video.current;
       if (v && v.videoWidth && !st.current.busy) {
         // 判定の応答を待つ間に映像が動いても、検出したフレームそのものを保存する。
         const full = snapshot(buffer)!;
         const gen = st.current.gen;
         const k = Math.min(1, 800 / Math.max(v.videoWidth, v.videoHeight));
-        const w = work.current;
-        w.width = Math.round(v.videoWidth * k);
-        w.height = Math.round(v.videoHeight * k);
+        const w = work;
+        const width = Math.round(v.videoWidth * k), height = Math.round(v.videoHeight * k);
+        if (w.width !== width) w.width = width;
+        if (w.height !== height) w.height = height;
         w.getContext("2d")!.drawImage(full, 0, 0, w.width, w.height);
         try {
           const det = await detectFrame(w);
           if (!stopped && !st.current.busy && gen === st.current.gen) handle(det, w, full);
         } catch {
-          // 一時的な失敗は次の周期で再試行する
+          // 通信が途切れた間はゲージを進めず、古い枠を残し続けない。
+          if (!stopped && !st.current.busy && gen === st.current.gen) {
+            const s = st.current;
+            const lost = s.tracker.update({ corners: null, sharpness: 0 }, performance.now());
+            s.gen++;
+            s.cands = [];
+            s.last = null;
+            s.gone = 0;
+            setCorners(lost.shown);
+            if (!lost.shown) setProgress(0);
+            setStatus("idle");
+          }
         }
       }
-      if (!stopped) timer = window.setTimeout(tick, TICK_MS);
+      if (!stopped) timer = window.setTimeout(tick, nextTick(performance.now() - started));
     };
 
     (async () => {

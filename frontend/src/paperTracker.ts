@@ -23,7 +23,33 @@ function steadyCenter(samples: Pt[][]) {
   return samples.every((q) => maxDelta(q, center) <= .023) ? center : null;
 }
 
+// 短い往復の片道だけを見て移動と誤認しないよう、時間と経路の直線性を併用する。
+class MotionHistory {
+  private path: { t: number; x: number; y: number }[] = [];
+
+  sliding(q: Pt[], now: number) {
+    const pos = {
+      t: now,
+      x: q.reduce((sum, p) => sum + p[0], 0) / 4,
+      y: q.reduce((sum, p) => sum + p[1], 0) / 4,
+    };
+    this.path.push(pos);
+    while (this.path.length > 2 && this.path[1].t <= now - 550) this.path.shift();
+    const start = this.path[0];
+    if (now - start.t < 500) return false;
+    const distance = Math.hypot(pos.x - start.x, pos.y - start.y);
+    if (distance < .018) return false;
+    let travel = 0;
+    for (let i = 1; i < this.path.length; i++) {
+      const a = this.path[i - 1], b = this.path[i];
+      travel += Math.hypot(b.x - a.x, b.y - a.y);
+    }
+    return distance >= .88 * travel;
+  }
+}
+
 export class PaperTracker {
+  private motion = new MotionHistory();
   private recent: Pt[][] = [];
   private rejected = false;
   private anchor: Pt[] | null = null;
@@ -41,12 +67,8 @@ export class PaperTracker {
     const dt = Math.min(350, Math.max(0, now - this.lastUpdate));
     this.lastUpdate = now;
     const prev = this.shown;
-    const flow = prev && this.previous && frame ? trackCorners(this.previous, frame, prev) : [];
+    const previous = this.previous;
     this.previous = frame;
-    const predicted = prev?.map(([x, y], i): Pt => {
-      const [dx, dy] = flow[i] ?? [0, 0];
-      return [x + dx, y + dy];
-    });
     if (!corners) {
       this.recent = [];
       this.rejected = false;
@@ -55,8 +77,16 @@ export class PaperTracker {
       if (expired) {
         this.shown = this.anchor = null;
         this.stable = 0;
-      } else if (predicted && flow.filter(Boolean).length >= 3) {
-        this.shown = predicted;
+        this.motion = new MotionHistory();
+      } else if (prev && previous && frame) {
+        // 検出できたフレームにはフローを重ねず、一時的な見失いだけ補う。
+        const flow = trackCorners(previous, frame, prev);
+        if (flow.filter(Boolean).length >= 3) {
+          this.shown = prev.map(([x, y], i): Pt => {
+            const [dx, dy] = flow[i] ?? [0, 0];
+            return [x + dx, y + dy];
+          });
+        }
       }
       // 推定だけのフレームでは撮影しない。
       return { shown: this.shown, reset: expired, blurry: false, progress: Math.min(.95, this.stable / STABLE_MS), moving: false };
@@ -75,17 +105,14 @@ export class PaperTracker {
     if (gap > HOLD_MS || !prev || maxDelta(prev, corners) > .075) this.recent = [];
     this.recent = [...this.recent.slice(-3), corners];
     const center = steadyCenter(this.recent);
-    // 同じ方向に進み続ける場合は手ブレとして平均化しない。
-    const sliding = this.recent.length === 4 && [0, 1].some((axis) => {
-      const positions = this.recent.map((q) => q.reduce((sum, p) => sum + p[axis], 0) / 4);
-      const distance = positions[3] - positions[0];
-      return Math.abs(distance) > .014 && positions.slice(1).every((x, i) => (x - positions[i]) * distance > 0);
-    });
+    const measured = corners;
     if (center) corners = center;
     // フレーム間の差だけではゆっくり移動中の紙を静止と誤認する。
     const delta = prev ? maxDelta(prev, corners) : 0;
     const drift = this.anchor ? maxDelta(this.anchor, corners) : 0;
-    const reset = !prev || !predicted || gap > (this.missed ? HOLD_MS : 1000) || delta > .075 || drift > .075;
+    const reset = !prev || gap > (this.missed ? HOLD_MS : 1000) || delta > .075 || drift > .075;
+    if (reset || gap > HOLD_MS) this.motion = new MotionHistory();
+    const sliding = this.motion.sliding(measured, now);
     const moving = !reset && (sliding || delta > .032 || drift > .04);
     if (reset || moving) this.anchor = corners;
     if (reset) {
@@ -95,11 +122,11 @@ export class PaperTracker {
       this.variance.fill(.5);
       this.shown = corners;
     } else {
-      // 角ごとのカルマンフィルター。フローで予測し、検出座標で補正する。
+      // 角ごとのカルマンフィルターで直前の位置を検出座標で補正する。
       // x,y の誤差分散は同じとし、大きな動きには速く追従させる。
       this.shown = center ?? corners.map(([x, y], i): Pt => {
-        const [px, py] = predicted[i];
-        const p = this.variance[i] + (moving ? 2 : flow[i] ? .04 : .12);
+        const [px, py] = prev[i];
+        const p = this.variance[i] + (moving ? 2 : .12);
         const gain = p / (p + 1);
         this.variance[i] = (1 - gain) * p;
         return [px + gain * (x - px), py + gain * (y - py)];

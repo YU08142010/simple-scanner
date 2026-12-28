@@ -179,3 +179,32 @@ test("one stray corner is held without firing, sustained motion is not hidden", 
   const pan = new PaperTracker();
   for (let i = 0; i < 15; i++) assert.ok(pan.update(frame(i * .006), i * 120).progress < 1);
 });
+
+test("smooth periodic shake allows capture without ignoring a slow pan", () => {
+  for (const interval of [120, 200, 300]) {
+    const tracker = new PaperTracker(), pan = new PaperTracker();
+    let first = Infinity;
+    for (let i = 0; i < 24; i++) {
+      const now = interval * i;
+      const det = frame(Math.sin(now * .0063) / 60);
+      for (const p of det.corners) p[1] += Math.cos(now * .0102) * .007;
+      if (tracker.update(det, now).progress === 1) first = Math.min(first, now);
+      assert.ok(pan.update(frame(.00005 * now), now).progress < 1);
+    }
+    assert.ok(first >= 700 && first <= 2000, String(first));
+  }
+});
+
+test("preview holds tiny changes and moves smoothly without delaying crop coordinates", async () => {
+  const { advanceOutline, outlineTarget, captureCorners } = await import("../src/paperOutline.ts");
+  const initial = frame().corners;
+  assert.deepEqual(outlineTarget(initial, frame(.004).corners), initial);
+  const moved = frame(.04).corners;
+  const target = outlineTarget(initial, moved);
+  const step = advanceOutline(initial, target, 16);
+  assert.ok(step[0][0] > initial[0][0] && step[0][0] < moved[0][0]);
+  assert.deepEqual(advanceOutline(initial, frame(.2).corners, 16), frame(.2).corners);
+  const measured = frame(.012).corners;
+  measured[0][0] += .08;
+  assert.ok(Math.abs(captureCorners(initial, measured)[0][0] - .112) < 1e-6);
+});

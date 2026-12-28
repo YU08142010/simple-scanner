@@ -1,9 +1,10 @@
+import { advanceOutline, captureCorners, outlineTarget } from "./paperOutline";
 import { flowFrame } from "./opticalFlow";
 import { nextTick, maxDelta, PaperTracker, PageTurn, retryCapture } from "./paperTracker";
 import Icon from "./Icon";
 import { submit } from "./queue";
 import { t } from "./i18n";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { Detection, Pt, detectWithCv, loadCv } from "./detect";
 import { Settings, strength } from "./settings";
@@ -49,6 +50,31 @@ const stamp = () => {
   const p = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 };
+
+function PaperOutline({ corners, status }: { corners: Pt[]; status: string }) {
+  const polygon = useRef<SVGPolygonElement>(null);
+  const displayed = useRef(corners);
+  const target = useRef(corners);
+  useLayoutEffect(() => {
+    const node = polygon.current!;
+    target.current = outlineTarget(target.current, corners);
+    let last = performance.now();
+    let id = 0;
+    const draw = (now: number) => {
+      displayed.current = advanceOutline(displayed.current, target.current, Math.max(0, now - last));
+      node.setAttribute("points", displayed.current.map((p) => p.join(",")).join(" "));
+      last = now;
+      if (displayed.current !== target.current) id = requestAnimationFrame(draw);
+    };
+    draw(last);
+    return () => cancelAnimationFrame(id);
+  }, [corners]);
+  return (
+    <svg viewBox="0 0 1 1" preserveAspectRatio="none">
+      <polygon ref={polygon} className={status === "idle" ? "" : status} />
+    </svg>
+  );
+}
 
 export default function Camera(props: {
   settings: Settings;
@@ -176,7 +202,7 @@ export default function Camera(props: {
       tracked = s.tracker.update(det, now, gray);
     }
     const { shown, reset, moving, blurry, progress: frac } = tracked;
-    const cs = det.corners && shown;
+    const cs = det.corners && shown ? captureCorners(shown, det.corners) : null;
     setCorners(shown);
     if (reset || moving || turn?.changed || !cs) {
       s.gen++;
@@ -292,11 +318,7 @@ export default function Camera(props: {
     <div className="camera">
       <div className="stage" style={{ aspectRatio: String(ratio), width: `min(100%, calc((100dvh - 150px) * ${ratio}))` }}>
         <video ref={video} playsInline muted autoPlay />
-        {corners && (
-          <svg viewBox="0 0 1 1" preserveAspectRatio="none">
-            <polygon points={corners.map((p) => p.join(",")).join(" ")} className={status === "idle" ? "" : status} />
-          </svg>
-        )}
+        {corners && <PaperOutline corners={corners} status={status} />}
         {flash && <div className="flash" />}
       </div>
       {error && <div className="error">{error}</div>}

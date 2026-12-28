@@ -208,3 +208,16 @@ test("preview holds tiny changes and moves smoothly without delaying crop coordi
   measured[0][0] += .08;
   assert.ok(Math.abs(captureCorners(initial, measured)[0][0] - .112) < 1e-6);
 });
+
+test("crop follows the photographed perspective even while the overlay is catching up", async () => {
+  const { captureCorners } = await import("../src/paperOutline.ts");
+  const tracked = frame().corners;
+  const measured = [[.12, .085], [.916, .12], [.876, .921], [.08, .887]];
+  assert.deepEqual(captureCorners(tracked, measured), measured);
+  const bad = frame(.012).corners;
+  bad[0] = [.19, .03];
+  bad[1][1] += .002;
+  const repaired = captureCorners(tracked, bad);
+  assert.deepEqual(repaired.slice(1), bad.slice(1));
+  assert.ok(Math.abs(repaired[0][0] - .112) < 1e-6);
+});

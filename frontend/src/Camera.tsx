@@ -136,19 +136,43 @@ export default function Camera(props: {
     return new Promise<Blob | null>((r) => c.toBlob(r, "image/jpeg", 0.92));
   };
 
+  const preview = (full: HTMLCanvasElement, w: HTMLCanvasElement) => {
+    const k = Math.min(1, 800 / Math.max(full.width, full.height));
+    const width = Math.round(full.width * k), height = Math.round(full.height * k);
+    if (w.width !== width) w.width = width;
+    if (w.height !== height) w.height = height;
+    w.getContext("2d")!.drawImage(full, 0, 0, width, height);
+  };
+
+  const detectFrame = async (w: HTMLCanvasElement): Promise<Detection> => {
+    if (cfg.current.detect === "device") return detectWithCv(await loadCv(), w);
+    const blob = await new Promise<Blob | null>((r) => w.toBlob(r, "image/jpeg", 0.7));
+    return blob ? api.detect(blob) : { corners: null, sharpness: 0 };
+  };
   const capture = async (cs: Pt[] | null, pre?: Blob, full?: HTMLCanvasElement) => {
     const v = video.current;
     const s = st.current;
     if (!v || !v.videoWidth || s.busy) return;
-    const capturedSig = cs ? signature(work, cs) : null;
+    let capturedSig = cs ? signature(work, cs) : null;
     const targetFolder = folderRef.current;
     s.busy = true;
     setBusy(true);
     try {
+      // 手動シャッターも直前のプレビューの座標を流用せず、保存する画像で検出する。
+      const manual = !full && !pre;
+      if (manual) full = snapshot() ?? undefined;
+      if (!full && !pre) throw new Error("capture failed");
       const blob = pre ?? (await grab(full));
       if (!blob) throw new Error("capture failed");
       setFlash(true);
       setTimeout(() => setFlash(false), 150);
+      if (manual && full) {
+        const frame = document.createElement("canvas");
+        preview(full, frame);
+        // 検出に失敗しても原本を送る。オフライン時は再送後にサーバーで検出する。
+        cs = (await detectFrame(frame).catch(() => null))?.corners ?? null;
+        capturedSig = cs ? signature(frame, cs) : null;
+      }
       const r = await submit({
         file: blob,
         name: `${stamp()}.jpg`,
@@ -243,12 +267,6 @@ export default function Camera(props: {
     let timer = 0;
     let stream: MediaStream | undefined;
 
-    const detectFrame = async (w: HTMLCanvasElement): Promise<Detection> => {
-      if (cfg.current.detect === "device") return detectWithCv(await loadCv(), w);
-      const blob = await new Promise<Blob | null>((r) => w.toBlob(r, "image/jpeg", 0.7));
-      return blob ? api.detect(blob) : { corners: null, sharpness: 0 };
-    };
-
     const buffer = document.createElement("canvas");
     const tick = async () => {
       if (stopped) return;
@@ -258,12 +276,8 @@ export default function Camera(props: {
         // 判定の応答を待つ間に映像が動いても、検出したフレームそのものを保存する。
         const full = snapshot(buffer)!;
         const gen = st.current.gen;
-        const k = Math.min(1, 800 / Math.max(v.videoWidth, v.videoHeight));
         const w = work;
-        const width = Math.round(v.videoWidth * k), height = Math.round(v.videoHeight * k);
-        if (w.width !== width) w.width = width;
-        if (w.height !== height) w.height = height;
-        w.getContext("2d")!.drawImage(full, 0, 0, w.width, w.height);
+        preview(full, w);
         try {
           const det = await detectFrame(w);
           if (!stopped && !st.current.busy && gen === st.current.gen) handle(det, w, full);
@@ -336,7 +350,7 @@ export default function Camera(props: {
             <circle cx="40" cy="40" r="36" className="track" />
             <circle cx="40" cy="40" r="36" className="ring" strokeDasharray={`${progress * 226} 226`} transform="rotate(-90 40 40)" />
           </svg>
-          <button className="shutter" disabled={busy} onClick={() => capture(st.current.last)} aria-label={t("shutter")} />
+          <button className="shutter" disabled={busy} onClick={() => capture(null)} aria-label={t("shutter")} />
         </div>
         <select value={folder ?? ""} onChange={(e) => onFolder(e.target.value === "" ? null : Number(e.target.value))}>
           <option value="">/</option>

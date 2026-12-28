@@ -175,12 +175,14 @@ def detect_corners(img: np.ndarray) -> list[list[float]] | None:
 
 
 def refine_capture(img: np.ndarray, corners: list[list[float]]) -> list[list[float]]:
-    """撮影画像の各辺の近傍で、背景から紙へ明るくなる境界を探す。"""
+    """撮影画像の各辺の近傍で、紙と背景を分ける持続的な色の変化を探す。"""
     h, w = img.shape[:2]
     size = np.array([w, h], np.float32)
     quad = np.array(corners, np.float32) * size
     radius = max(5, round(min(w, h) * .025))
-    distances = np.arange(-radius, radius + 1, dtype=np.float32)
+    reach = max(4, min(radius // 3, 16))
+    distances = np.arange(-radius - reach, radius + reach + 1, dtype=np.float32)
+    weights = 1 - .6 * np.abs(distances[reach:-reach]) / radius
     points = []
     for a, b in zip(quad, np.roll(quad, -1, axis=0)):
         dx, dy = b - a
@@ -191,13 +193,18 @@ def refine_capture(img: np.ndarray, corners: list[list[float]]) -> list[list[flo
         line = np.linspace(a, b, 100, dtype=np.float32)[12:-12]
         coords = line[:, None] + normal * distances[:, None]
         strip = cv2.remap(img, coords, None, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-        grad = cv2.absdiff(strip[:, 4:], strip[:, :-4]).max(axis=2)
-        indices = np.argmax(grad * (1 - .6 * np.abs(distances[2:-2]) / radius), axis=1)
+        # 細い罫線は少し離れると両側が同じ色に戻る。近距離と遠距離の両方で
+        # 色の差が続く境界を選び、強い印刷よりも検出済みの辺に近い位置を優先する。
+        strip = strip.astype(np.float32)
+        near = strip[:, reach + 2:2 - reach] - strip[:, reach - 2:-reach - 2]
+        far = strip[:, 2 * reach:] - strip[:, :-2 * reach]
+        strength = np.where(near * far > 0, np.minimum(np.abs(near), np.abs(far)), 0).max(axis=2)
+        indices = np.argmax(np.sqrt(strength) * weights, axis=1)
         rows = np.arange(len(line))
-        valid = grad[rows, indices] >= 8
+        valid = strength[rows, indices] >= 5
         if valid.sum() < len(line) * .6:
             return corners
-        points.append(coords[rows, indices + 2][valid])
+        points.append(coords[rows, indices + reach][valid])
     fitted = _refine(quad, np.concatenate(points), w, h)
     if not cv2.isContourConvex(fitted) or np.max(np.abs(fitted - quad)) > 1.5 * radius:
         return corners

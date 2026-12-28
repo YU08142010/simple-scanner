@@ -235,3 +235,12 @@ def test_background_color_and_interrupted_paper_edges():
         found = scan.detect_corners(img)
         expected = [[.15, .15], [.85, .15], [.85, .85], [.15, .85]]
         assert found and np.allclose(found, expected, atol=.02), (desk, found)
+
+
+def test_capture_keeps_paper_margin_outside_strong_printed_border():
+    img = np.full((1600, 1200, 3), 181, np.uint8)
+    img[160:1440, 120:1080] = 230
+    cv2.rectangle(img, (137, 177), (1063, 1423), (20, 20, 20), 4)
+    paper = np.array([[.1, .1], [.9, .1], [.9, .9], [.1, .9]])
+    rough = (paper + [.005, -.004]).tolist()
+    assert np.allclose(scan.refine_capture(img, rough), paper, atol=.004)

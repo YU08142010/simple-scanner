@@ -18,7 +18,7 @@ export function advanceOutline(from: Pt[], to: Pt[], elapsed: number): Pt[] {
   return from.map(([x, y], i) => [x + gain * (to[i][0] - x), y + gain * (to[i][1] - y)]);
 }
 
-// 保存用には、4点に共通する移動量を戻す。1点だけの誤検出には引きずられない。
+// 保存は撮影フレームの四隅を優先する。1点だけが他の3点から大きく外れたときだけ補う。
 export function captureCorners(tracked: Pt[], measured: Pt[]): Pt[] {
   const translation = (axis: number) => {
     const offsets = measured.map((p, i) => p[axis] - tracked[i][axis]).sort((a, b) => a - b);
@@ -26,5 +26,11 @@ export function captureCorners(tracked: Pt[], measured: Pt[]): Pt[] {
   };
   const dx = translation(0), dy = translation(1);
   const clamp = (n: number) => Math.min(1, Math.max(0, n));
-  return tracked.map(([x, y]) => [clamp(x + dx), clamp(y + dy)]);
+  const errors = measured.map(([x, y], i) =>
+    Math.hypot(x - tracked[i][0] - dx, y - tracked[i][1] - dy));
+  const sorted = [...errors].sort((a, b) => a - b);
+  if (sorted[3] <= Math.max(.025, 3 * sorted[2])) return measured;
+  return measured.map((point, i) => errors[i] === sorted[3]
+    ? [clamp(tracked[i][0] + dx), clamp(tracked[i][1] + dy)]
+    : point);
 }

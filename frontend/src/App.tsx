@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AiConfig, api, Dir, Doc, Page, StorageInfo, UpdateProgress, VersionInfo } from "./api";
 import Camera from "./Camera";
 import Icon from "./Icon";
@@ -10,6 +10,7 @@ import Preview from "./Preview";
 import DocMenu, { MenuTarget } from "./DocMenu";
 import FolderMenu, { FolderTarget } from "./FolderMenu";
 import { useLongPress } from "./press";
+import { Latest } from "./latest";
 import { flush, onQueueChange, submit } from "./queue";
 import { t, setLang } from "./i18n";
 import { COLORS, Color, Settings, loadSettings, saveSettings, strength } from "./settings";
@@ -139,24 +140,26 @@ export default function App() {
     }
   }, []);
 
-  const loadDirs = useCallback(
-    () =>
-      run(async () => {
-        setDirs(await api.dirs());
-        setTreeDocs(await api.allDocs());
-      }),
-    [run],
-  );
-  const loadDocs = useCallback(
-    () => run(async () => setDocs(await api.docs({ directory_id: cur, q, tag, trash: trashView }))),
-    [run, cur, q, tag, trashView],
-  );
+  const treeRequest = useRef(new Latest());
+  const listRequest = useRef(new Latest());
+  const filter = useMemo(() => ({ directory_id: cur, q, tag, trash: trashView }), [cur, q, tag, trashView]);
+  const activeFilter = useRef(filter);
+  const loadDirs = useCallback(() => run(() => treeRequest.current.load(
+    () => Promise.all([api.dirs(), api.allDocs()]),
+    ([folders, documents]) => { setDirs(folders); setTreeDocs(documents); },
+  )), [run]);
+  const loadDocs = useCallback(() => run(() => listRequest.current.load(
+    () => api.docs(activeFilter.current), setDocs,
+  )), [run]);
 
   useEffect(() => void loadDirs(), [loadDirs]);
-  useEffect(() => {
-    const t = setTimeout(loadDocs, q ? 250 : 0);
-    return () => clearTimeout(t);
-  }, [loadDocs, q]);
+  useLayoutEffect(() => {
+    activeFilter.current = filter;
+    listRequest.current.cancel();
+    setDocs([]);
+    const timer = setTimeout(loadDocs, filter.q ? 250 : 0);
+    return () => clearTimeout(timer);
+  }, [loadDocs, filter]);
 
   // 他の端末での変更をリアルタイムに反映する(SSE)。接続し直したときと、タブに戻ったときも取り直す
   const reload = useRef(() => {});
@@ -287,6 +290,7 @@ export default function App() {
   };
 
   const select = (id: number | null) => {
+    setPicked(null);
     setTrashView(false);
     setCur(id);
     setQ("");
@@ -322,7 +326,7 @@ export default function App() {
 
   const blocked = curDir ? descendants(dirs, curDir.id) : new Set<number>();
   const searching = q !== "" || tag !== "";
-  const notices = buildNotices(treeDocs);
+  const notices = buildNotices(treeDocs, queued);
   const urgent = notices.some((n) => n.level === "over") ? "over" : notices.some((n) => n.level === "soon") ? "soon" : null;
 
   return (
@@ -412,7 +416,7 @@ export default function App() {
         })}
         <button
           className={trashView ? "node trash active" : "node trash"}
-          onClick={() => (setTrashView(true), setQ(""), setTag(""))}
+          onClick={() => (setPicked(null), setTrashView(true), setQ(""), setTag(""))}
           title={t("trash")}
           aria-label={t("trash")}
         >
@@ -426,7 +430,7 @@ export default function App() {
           <button className="icon menu-btn" onClick={() => setMenu(!menu)} aria-label="menu">
             <Icon name="menu" />
           </button>
-          <input type="search" placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} />
+          <input type="search" placeholder={t("search")} value={q} onChange={(e) => { setPicked(null); setQ(e.target.value); }} />
           <button
             onClick={startShoot}
             title={t("shoot")}
@@ -468,7 +472,7 @@ export default function App() {
 
         <div className="bar">
           {tag && (
-            <button className="chip active" onClick={() => setTag("")}>
+            <button className="chip active" onClick={() => { setPicked(null); setTag(""); }}>
               {tag} ×
             </button>
           )}
@@ -664,7 +668,8 @@ export default function App() {
           notices={notices}
           onOpen={(n) => {
             setShowNotices(false);
-            setView({ id: n.docId });
+            if (n.docId === null) void flush().then(() => reload.current());
+            else setView({ id: n.docId });
           }}
           onClose={() => setShowNotices(false)}
         />
@@ -699,6 +704,7 @@ export default function App() {
           onClose={() => setOpen(null)}
           onChanged={loadDocs}
           onTag={(t) => {
+            setPicked(null);
             setTag(t);
             setQ("");
             setOpen(null);

@@ -51,3 +51,35 @@ test("device detection distinguishes paper from a grid and accepts small pages",
   assert.ok(Math.abs(paper[0][0] - .15) < .015);
   assert.ok(detect((rect) => rect(280, 220, 520, 380, 248)));
 });
+
+test("turning a page restarts stability even if the four corners do not move", async () => {
+  const { PageTurn } = await import("../src/paperTracker.ts");
+  const old = Float32Array.of(1, 1, -1, -1);
+  const hand = Float32Array.of(1, -1, 1, -1);
+  const next = Float32Array.of(-1, -1, 1, 1);
+  const turn = new PageTurn(old);
+  let tracker = new PaperTracker();
+  const update = (sig, now) => {
+    const state = turn.update(sig);
+    if (state.changed) tracker = new PaperTracker();
+    return state.turned && tracker.update(frame(), now).progress === 1;
+  };
+  assert.equal(update(old, 0), false);
+  for (const time of [100, 350, 600]) assert.equal(update(hand, time), false);
+  for (const time of [800, 1100, 1400]) assert.equal(update(next, time), false);
+  assert.equal(update(next, 1500), true);
+  assert.equal(update(old, 2000), false);
+});
+
+test("failed save re-arms the shutter without moving the paper or reusing stale frames", async () => {
+  const { retryCapture } = await import("../src/paperTracker.ts");
+  const state = { tracker: new PaperTracker(), gen: 0, cands: ["old"], armed: false, retryAfter: 0 };
+  for (const time of [0, 350, 700]) state.tracker.update(frame(), time);
+  retryCapture(state, 800);
+  assert.equal(state.gen, 1);
+  assert.deepEqual(state.cands, []);
+  assert.equal(state.tracker.update(frame(), 900).progress, 0);
+  state.tracker.update(frame(), 1500);
+  assert.ok(state.armed && state.retryAfter === 2300);
+  assert.equal(state.tracker.update(frame(), 2300).progress, 1);
+});

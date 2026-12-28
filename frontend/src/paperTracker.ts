@@ -46,3 +46,37 @@ export class PaperTracker {
     return { shown: this.shown, reset, blurry, progress: Math.min(ready ? 1 : .95, (now - this.since) / STABLE_MS) };
   }
 }
+
+const differs = (a: Float32Array, b: Float32Array) => {
+  let correlation = 0;
+  for (let i = 0; i < a.length; i++) correlation += a[i] * b[i];
+  return 1 - correlation / a.length > .15;
+};
+
+// 四隅が動かなくても、ページをめくり始めた時と中身が再び変わった時に待ち直す。
+export class PageTurn {
+  private saved: Float32Array | null;
+  private candidate: Float32Array | null = null;
+
+  constructor(saved: Float32Array | null = null) {
+    this.saved = saved;
+  }
+
+  update(sig: Float32Array | null) {
+    const turned = !!(this.saved && sig && differs(this.saved, sig));
+    const changed = turned ? !this.candidate || differs(this.candidate, sig!) : !!this.candidate;
+    if (changed) this.candidate = turned ? sig : null;
+    return { turned, changed };
+  }
+}
+
+// 保存できなかったときは、進行中のJPEG変換も無効にしてから再撮影する。
+export function retryCapture(state: {
+  tracker: PaperTracker; gen: number; cands: unknown[]; armed: boolean; retryAfter: number;
+}, now: number) {
+  state.tracker = new PaperTracker();
+  state.gen++;
+  state.cands = [];
+  state.armed = true;
+  state.retryAfter = now + 1500;
+}

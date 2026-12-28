@@ -27,7 +27,9 @@ def get_db():
 
 # 既存DBに後から追加した列を補う(create_all は既存テーブルの列を追加しない)
 _ADDED_COLUMNS = {
+    "pages": {"upload_id": "VARCHAR(80)"},
     "documents": {
+        "capture_group": "VARCHAR(80)",
         "processed_path": "VARCHAR(500)",
         "corners": "VARCHAR(500)",
         "scan_status": "VARCHAR(20) NOT NULL DEFAULT 'none'",
@@ -48,6 +50,11 @@ def ensure_columns() -> None:
             for name, ddl in cols.items():
                 if name not in have:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+            for key in ("upload_id", "capture_group"):
+                if key in cols:
+                    conn.execute(text(
+                        f"CREATE UNIQUE INDEX IF NOT EXISTS uq_{table}_{key} ON {table} (user_id, {key})"
+                    ))
 
 
 def migrate_pages() -> None:

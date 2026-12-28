@@ -14,12 +14,12 @@ export type Notice = {
   level: "over" | "soon" | ""; // ベルの点の色は、一番急ぐ知らせで決まる
   title: string;
   detail: string;
-  docId: number; // 押すと開く書類
+  docId: number | null; // 押すと開く書類
 };
 
 /** 知らせの一覧を作る。種類を増やすときは、ここに足す */
-export function buildNotices(docs: Doc[]): Notice[] {
-  return docs
+export function buildNotices(docs: Doc[], queued: number): Notice[] {
+  const notices: Notice[] = docs
     .filter((d) => d.due_date)
     .sort((a, b) => a.due_date!.localeCompare(b.due_date!))
     .map((d) => ({
@@ -30,6 +30,11 @@ export function buildNotices(docs: Doc[]): Notice[] {
       detail: `${t("due")} ${d.due_date}`,
       docId: d.id,
     }));
+  if (queued) notices.unshift({
+    key: "unsent", icon: "cloudoff", level: "soon", title: t("offline_n")(queued),
+    detail: t("retry_upload"), docId: null,
+  });
+  return notices;
 }
 
 export default function Notices(props: { notices: Notice[]; onOpen: (n: Notice) => void; onClose: () => void }) {

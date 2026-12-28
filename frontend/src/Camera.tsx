@@ -1,4 +1,4 @@
-import { maxDelta, PaperTracker } from "./paperTracker";
+import { maxDelta, PaperTracker, PageTurn, retryCapture } from "./paperTracker";
 import Icon from "./Icon";
 import { submit } from "./queue";
 import { t } from "./i18n";
@@ -10,7 +10,6 @@ import { Settings, strength } from "./settings";
 const TICK_MS = 200; // 検出の間隔
 const REARM_GONE_MS = 800; // 紙が見えなくなってから、次の自動撮影を許可するまでの時間
 const REARM_MOVE = 0.08; // 撮影済みの位置から動いたら、次の自動撮影を許可する
-const CHANGE_T = 0.15; // 紙が同じ位置のままでも、撮影済みの中身と(1 - 相関)がこれを超えたら別のページとみなす
 const SIG = 32; // 中身の比較に使う縮小画像の一辺
 const CANDIDATES = 3; // シャッターの前に溜めておく候補の最大数(一番ピントの合ったものを使う)
 const CANDIDATE_FROM = 0.4; // 止まっている時間の割合がこれを超えたら、候補を溜め始める
@@ -41,12 +40,6 @@ function signature(src: HTMLCanvasElement, cs: Pt[]): Float32Array | null {
   for (let i = 0; i < v.length; i++) v[i] /= sd;
   return v;
 }
-
-const sigDiff = (a: Float32Array, b: Float32Array) => {
-  let c = 0;
-  for (let i = 0; i < a.length; i++) c += a[i] * b[i];
-  return 1 - c / a.length;
-};
 
 type Flat = { dir: { id: number; name: string }; depth: number };
 
@@ -93,7 +86,8 @@ export default function Camera(props: {
     captured: null as Pt[] | null,
     busy: false,
     last: null as Pt[] | null,
-    sig: null as Float32Array | null, // 撮影済みの紙の中身
+    turn: new PageTurn(),
+    retryAfter: 0,
     cands: [] as { blob: Blob; s: number; cs: Pt[] }[], // 撮影前に溜めた、ピントの合った候補
     grabbing: false,
     gen: 0,
@@ -119,6 +113,8 @@ export default function Camera(props: {
     const v = video.current;
     const s = st.current;
     if (!v || !v.videoWidth || s.busy) return;
+    const capturedSig = cs ? signature(work.current, cs) : null;
+    const targetFolder = folderRef.current;
     s.busy = true;
     setBusy(true);
     try {
@@ -129,12 +125,13 @@ export default function Camera(props: {
       const r = await submit({
         file: blob,
         name: `${stamp()}.jpg`,
-        directory_id: folderRef.current,
+        directory_id: targetFolder,
         corners: cs,
         group: multi ? group.current : null,
         docId: docRef.current,
         ...strength(cfg.current),
       });
+      setError("");
       if (r.doc) docRef.current = r.doc.id;
       if (r.queued) queuedRef.current = true;
       if (!multi && r.doc) {
@@ -145,6 +142,7 @@ export default function Camera(props: {
       setCount((n) => n + 1);
       s.armed = false;
       s.captured = cs ?? s.last;
+      s.turn = new PageTurn(capturedSig);
       s.tracker = new PaperTracker();
       s.cands = [];
       s.gen++;
@@ -152,6 +150,8 @@ export default function Camera(props: {
       setBusy(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      retryCapture(s, performance.now());
+      setProgress(0);
       s.busy = false;
       setBusy(false);
     }
@@ -166,6 +166,8 @@ export default function Camera(props: {
     const s = st.current;
     const now = performance.now();
     const cs = det.corners;
+    const turn = cs && s.captured ? s.turn.update(signature(frame, cs)) : null;
+    if (turn?.changed) s.tracker = new PaperTracker();
     const { shown, reset, blurry, progress: frac } = s.tracker.update(det, now);
     setCorners(shown);
     if (reset) {
@@ -182,10 +184,7 @@ export default function Camera(props: {
     }
     s.gone = 0;
     if (s.captured && maxDelta(cs, s.captured) > REARM_MOVE) s.armed = true;
-    // 紙を外さなくても、中身が撮影済みと違えば(ページをめくった)次を撮れる
-    const sig = signature(frame, cs);
-    const turned = !!(s.captured && s.sig && sig && sigDiff(sig, s.sig) > CHANGE_T);
-    const auto = cfg.current.auto && (s.armed || turned);
+    const auto = cfg.current.auto && now >= s.retryAfter && (s.armed || !!turn?.turned);
     setProgress(auto ? frac : 0);
     setStatus(!auto ? "idle" : blurry ? "blur" : "ok");
     if (!auto) {
@@ -201,9 +200,6 @@ export default function Camera(props: {
     }
     if (frac >= 1) {
       const best = s.cands.filter((c) => c.s >= det.sharpness).reduce<(typeof s.cands)[number] | null>((a, c) => (!a || c.s > a.s ? c : a), null);
-      s.armed = false;
-      s.captured = best?.cs ?? cs;
-      s.sig = sig ?? s.sig;
       void capture(best?.cs ?? cs, best?.blob, full);
     }
   };

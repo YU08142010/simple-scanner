@@ -64,6 +64,20 @@ export type Doc = {
   suggest: { title: string | null; date: string | null; due: string | null; tags: string[] } | null;
 };
 
+export class HttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+type ShotOptions = Strength & {
+  corners?: [number, number][] | null;
+  uploadId?: string;
+  group?: string | null;
+};
+
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const r = await fetch(url, init);
   if (!r.ok) {
@@ -71,7 +85,7 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
     try {
       msg = (await r.json()).detail ?? msg;
     } catch {}
-    throw new Error(String(msg));
+    throw new HttpError(r.status, String(msg) || String(r.status));
   }
   return r.status === 204 ? (undefined as T) : r.json();
 }
@@ -117,10 +131,12 @@ export const api = {
     return req<Doc[]>(`/api/documents?${s}`);
   },
   doc: (id: number) => req<Doc>(`/api/documents/${id}`),
-  upload: (file: File, directory_id: number | null, o: Strength & { corners?: [number, number][] | null } = {}) => {
+  upload: (file: File, directory_id: number | null, o: ShotOptions = {}) => {
     const f = new FormData();
     f.append("file", file);
+    if (o.group) f.append("capture_group", o.group);
     if (directory_id != null) f.append("directory_id", String(directory_id));
+    if (o.uploadId) f.append("upload_id", o.uploadId);
     if (o.corners) f.append("corners", JSON.stringify(o.corners));
     if (o.saturation != null) f.append("saturation", String(o.saturation));
     if (o.contrast != null) f.append("contrast", String(o.contrast));
@@ -137,9 +153,10 @@ export const api = {
     req<void>(`/api/documents/${id}${permanent ? "?permanent=true" : ""}`, { method: "DELETE" }),
   restoreDoc: (id: number) => req<Doc>(`/api/documents/${id}/restore`, { method: "POST" }),
   emptyTrash: () => req<void>("/api/documents/trash/empty", { method: "POST" }),
-  addPage: (id: number, file: File, o: Strength & { corners?: [number, number][] | null } = {}) => {
+  addPage: (id: number, file: File, o: ShotOptions = {}) => {
     const f = new FormData();
     f.append("file", file);
+    if (o.uploadId) f.append("upload_id", o.uploadId);
     if (o.corners) f.append("corners", JSON.stringify(o.corners));
     if (o.saturation != null) f.append("saturation", String(o.saturation));
     if (o.contrast != null) f.append("contrast", String(o.contrast));

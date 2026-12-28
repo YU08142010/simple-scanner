@@ -25,6 +25,7 @@ class Document(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(Integer, index=True)
+    capture_group: Mapped[str | None] = mapped_column(String(80), nullable=True)
     directory_id: Mapped[int | None] = mapped_column(ForeignKey("directories.id"), nullable=True, index=True)
     title: Mapped[str] = mapped_column(String(255))
     tags: Mapped[str] = mapped_column(String(1000), default="")
@@ -55,6 +56,7 @@ class Page(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(Integer, index=True)
+    upload_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
     document_id: Mapped[int] = mapped_column(ForeignKey("documents.id"), index=True)
     position: Mapped[int] = mapped_column(Integer, default=0)
     mime: Mapped[str] = mapped_column(String(100), default="image/jpeg")

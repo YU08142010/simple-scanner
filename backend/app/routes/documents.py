@@ -6,6 +6,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPExcepti
 from fastapi.responses import FileResponse, Response
 from PIL import UnidentifiedImageError
 from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, object_session
 
 from .. import config, events, ocr, pdfout, scan, storage
@@ -264,6 +265,35 @@ def _scan_params(corners: str | None, saturation: float | None, contrast: float 
         raise HTTPException(422, "invalid scan parameters")
 
 
+def _uploaded(db: Session, upload_id: str | None) -> Document | None:
+    if not upload_id:
+        return None
+    return db.scalar(select(Document).join(Page).where(Page.user_id == UID, Page.upload_id == upload_id))
+
+
+async def _save_shot(db: Session, background: BackgroundTasks, file: UploadFile,
+                     doc: Document, given: ScanIn, upload_id: str | None):
+    file_rel, thumb_rel, mime = await _read_image(file)
+    page = Page(user_id=UID, position=len(doc.pages), mime=mime, file_path=file_rel,
+                thumb_path=thumb_rel, upload_id=upload_id)
+    doc.pages.append(page)
+    if doc.id is not None:
+        _sync(doc)
+    db.add(doc)
+    try:
+        db.commit()
+    except IntegrityError:
+        # 別タブが先に同じ画像を保存した場合は、その結果を返す。
+        db.rollback()
+        storage.remove(file_rel, thumb_rel)
+        saved = _uploaded(db, upload_id)
+        if saved:
+            return _out(saved)
+        raise HTTPException(409, "upload conflict")
+    background.add_task(run_pipeline, page.id, given.corners, given.saturation, given.contrast)
+    return _out(doc)
+
+
 @router.post("", response_model=DocumentOut, status_code=201)
 async def upload(
     background: BackgroundTasks,
@@ -273,26 +303,31 @@ async def upload(
     corners: str | None = Form(None),
     saturation: float | None = Form(None),
     contrast: float | None = Form(None),
+    upload_id: str | None = Form(None, min_length=1, max_length=80),
+    capture_group: str | None = Form(None, min_length=1, max_length=80),
     db: Session = Depends(get_db),
 ):
+    saved = _uploaded(db, upload_id)
+    if saved:
+        return _out(saved)
     given = _scan_params(corners, saturation, contrast)
+    if capture_group:
+        existing = db.scalar(select(Document).where(Document.user_id == UID, Document.capture_group == capture_group))
+        if existing:
+            if existing.deleted_at:
+                raise HTTPException(409, "document in trash")
+            return await _save_shot(db, background, file, existing, given, upload_id)
     if directory_id is not None:
         dr = db.get(Directory, directory_id)
         if not dr or dr.user_id != UID:
             raise HTTPException(404, "directory not found")
-    file_rel, thumb_rel, mime = await _read_image(file)
     name = file.filename or ""
     doc = Document(
-        user_id=UID, directory_id=directory_id,
+        user_id=UID, directory_id=directory_id, capture_group=capture_group,
         title=_unique_title(db, title.strip() or name.rsplit(".", 1)[0] or "untitled", directory_id),
         original_name=name, doc_date=date.today(),
     )
-    page = Page(user_id=UID, position=0, mime=mime, file_path=file_rel, thumb_path=thumb_rel)
-    doc.pages.append(page)
-    db.add(doc)
-    db.commit()
-    background.add_task(run_pipeline, page.id, given.corners, given.saturation, given.contrast)
-    return _out(doc)
+    return await _save_shot(db, background, file, doc, given, upload_id)
 
 
 @router.post("/{doc_id}/pages", response_model=DocumentOut, status_code=201)
@@ -303,17 +338,17 @@ async def add_page(
     corners: str | None = Form(None),
     saturation: float | None = Form(None),
     contrast: float | None = Form(None),
+    upload_id: str | None = Form(None, min_length=1, max_length=80),
     db: Session = Depends(get_db),
 ):
+    saved = _uploaded(db, upload_id)
+    if saved:
+        return _out(saved)
     d = _get(db, doc_id)
+    if d.deleted_at:
+        raise HTTPException(409, "document in trash")
     given = _scan_params(corners, saturation, contrast)
-    file_rel, thumb_rel, mime = await _read_image(file)
-    page = Page(user_id=UID, position=len(d.pages), mime=mime, file_path=file_rel, thumb_path=thumb_rel)
-    d.pages.append(page)
-    _sync(d)
-    db.commit()
-    background.add_task(run_pipeline, page.id, given.corners, given.saturation, given.contrast)
-    return _out(d)
+    return await _save_shot(db, background, file, d, given, upload_id)
 
 
 @router.get("", response_model=list[DocumentOut])

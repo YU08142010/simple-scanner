@@ -269,3 +269,43 @@ def test_storage_info(client):
     upload(client)
     r = client.get("/api/storage").json()
     assert r["documents"] == 1 and r["images_bytes"] > 0 and r["disk_total"] >= r["disk_used"]
+
+
+def test_retried_shots_and_resumed_multi_page_capture(client):
+    def send(upload_id, group=None, target=None):
+        data = {"upload_id": upload_id}
+        if group:
+            data["capture_group"] = group
+        path = "/api/documents" + (f"/{target}/pages" if target else "")
+        response = client.post(path, files={"file": ("p.png", png_bytes(), "image/png")}, data=data)
+        assert response.status_code == 201
+        return response.json()
+
+    first = send("shot1", "batch")
+    assert send("shot1", "batch")["id"] == first["id"]
+    second = send("shot2", "batch")
+    assert second["id"] == first["id"] and len(second["pages"]) == 2
+    assert len(send("shot2", "batch")["pages"]) == 2
+    for _ in range(2):
+        assert len(send("shot3", target=first["id"])["pages"]) == 3
+    assert len(client.get("/api/documents").json()) == 1
+    assert send("shot4", "another")["id"] != first["id"]
+
+
+def test_upgrade_existing_upload_tables(monkeypatch):
+    from sqlalchemy import create_engine, inspect
+    from app import db
+
+    existing = create_engine("sqlite://")
+    monkeypatch.setattr(db, "engine", existing)
+    with existing.begin() as conn:
+        for table in ["documents", "pages"]:
+            conn.exec_driver_sql(f"CREATE TABLE {table} (id INTEGER PRIMARY KEY, user_id INTEGER)")
+            conn.exec_driver_sql(f"INSERT INTO {table} VALUES (1, 1), (2, 1)")
+    db.ensure_columns()
+    db.ensure_columns()
+    for table, field in [("documents", "capture_group"), ("pages", "upload_id")]:
+        assert any(i["unique"] and i["column_names"] == ["user_id", field]
+                   for i in inspect(existing).get_indexes(table))
+        with existing.connect() as conn:
+            assert conn.exec_driver_sql(f"SELECT count(*) FROM {table} WHERE {field} IS NULL").scalar() == 2

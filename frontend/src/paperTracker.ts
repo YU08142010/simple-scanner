@@ -184,3 +184,9 @@ export function retryCapture(state: {
   state.armed = true;
   state.retryAfter = now + 1500;
 }
+
+// 破棄した紙はその場で撮り直せる。保存済みの紙だけ連続撮影を抑止する。
+export function resumeCamera(continuous: boolean, mode: "single" | "multi", result: "saved" | "discarded") {
+  if (!continuous || mode !== "single") return null;
+  return { mode: "single" as const, armed: result === "discarded" };
+}

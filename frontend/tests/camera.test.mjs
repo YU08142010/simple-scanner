@@ -221,3 +221,17 @@ test("crop follows the photographed perspective even while the overlay is catchi
   assert.deepEqual(repaired.slice(1), bad.slice(1));
   assert.ok(Math.abs(repaired[0][0] - .112) < 1e-6);
 });
+
+test("discard re-arms a continuous single shot without removing the paper", async () => {
+  const { resumeCamera } = await import("../src/paperTracker.ts");
+  const retry = resumeCamera(true, "single", "discarded");
+  assert.deepEqual(retry, { mode: "single", armed: true });
+  const tracker = new PaperTracker();
+  for (const now of [0, 240, 480]) assert.ok(tracker.update(frame(), now).progress < 1);
+  assert.ok(retry.armed && tracker.update(frame(), 720).progress === 1);
+  assert.deepEqual(resumeCamera(true, "single", "saved"), { mode: "single", armed: false });
+  for (const result of ["saved", "discarded"]) {
+    assert.equal(resumeCamera(false, "single", result), null);
+    assert.equal(resumeCamera(true, "multi", result), null);
+  }
+});

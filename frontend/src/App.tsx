@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AiConfig, api, Dir, Doc, Page, StorageInfo, UpdateProgress, VersionInfo } from "./api";
 import Camera from "./Camera";
+import { resumeCamera } from "./paperTracker";
 import Icon from "./Icon";
 import { ask, askChoice, askText, ConfirmHost } from "./Confirm";
 import Notices, { buildNotices, dueClass } from "./Notices";
@@ -649,11 +650,11 @@ export default function App() {
           dirs={flat}
           settings={settings}
           confirm={{
-            onDone: () => {
+            onDone: (result) => {
               setConfirm(null);
               loadDocs();
               loadDirs();
-              if (settings.continuous && confirmMode === "single") setCamera({ armed: false, mode: "single" });
+              setCamera(resumeCamera(settings.continuous, confirmMode, result));
             },
           }}
           onClose={() => {}}
@@ -721,7 +722,7 @@ function Detail(props: {
   id: number;
   dirs: Flat[];
   settings: Settings;
-  confirm?: { onDone: () => void };
+  confirm?: { onDone: (result: "saved" | "discarded") => void };
   onClose: () => void;
   onChanged: () => void;
   onTag: (t: string) => void;
@@ -806,7 +807,7 @@ function Detail(props: {
     if (!confirm && !(await ask(t("q_delete")(doc?.title ?? "")))) return;
     await api.deleteDoc(id, !!confirm); // 確認画面の「破棄」はゴミ箱に残さない
     onChanged();
-    if (confirm) confirm.onDone();
+    if (confirm) confirm.onDone("discarded");
     else onClose();
   };
 
@@ -837,7 +838,7 @@ function Detail(props: {
         <div className="panel-head detail-head">
           {confirm ? (
             <>
-              <button className="primary" onClick={confirm.onDone} title={t("save")} aria-label={t("save")}><Icon name="check" /></button>
+              <button className="primary" onClick={() => confirm.onDone("saved")} title={t("save")} aria-label={t("save")}><Icon name="check" /></button>
               {ib("camera", t("add_page"), onAddPage)}
               <button className="danger" onClick={remove} title={t("discard")} aria-label={t("discard")}><Icon name="trash" /></button>
             </>
